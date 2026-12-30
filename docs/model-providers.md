@@ -16,6 +16,7 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
 | `LLM_PROVIDER` | `ollama` | default chat provider: `ollama` \| `openrouter` |
 | `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama root (native API at `/api`, OpenAI-compatible at `/v1`) |
 | `OLLAMA_CHAT_MODEL` | `qwen3:30b-a3b` | default local chat model |
+| `OLLAMA_CONTEXT_LENGTH` | `32768` | context window reported for local models (display only, does not configure Ollama) |
 | `OLLAMA_THINK` | `false` | append Qwen3 `/no_think` for hybrid builds (no effect on thinking-only builds) |
 | `OPENROUTER_API_KEY` | empty | OpenRouter disabled when empty |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | |
@@ -26,7 +27,7 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
 | `EMBEDDING_DIMENSIONS` | `1024` | must match the model |
 | `LLM_TIMEOUT_SECONDS` | `180` | local models are slower |
 
-`OPENAI_API_KEY`, `OPENAI_BASE_URL` and `LLM_MODEL` are removed.
+See [architecture.md](architecture.md) for how providers fit into a chat turn.
 
 ## API
 
@@ -43,7 +44,7 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
       "error": null,
       "default_model": "qwen3:30b-a3b",
       "models": [
-        { "id": "qwen3:30b-a3b", "name": "qwen3:30b-a3b", "context_length": null, "supports_tools": null, "free": true }
+        { "id": "qwen3:30b-a3b", "name": "qwen3:30b-a3b", "context_length": 32768, "supports_tools": null, "free": true }
       ]
     },
     {
@@ -75,7 +76,7 @@ Qwen3 may emit `<think>…</think>`; it is stripped from the final answer.
 
 ## Qdrant dimension changes
 
-On startup `ensure_collection` compares the collection's vector size with `EMBEDDING_DIMENSIONS`. Mismatch with zero points → collection recreated. Mismatch with points → startup error log and ingestion jobs fail with an explicit message; run `make clean` or re-create the collection and re-index.
+On startup `ensure_collection` (API and worker, and again before embedding) compares the collection's vector size with `EMBEDDING_DIMENSIONS`. Mismatch with zero points → collection recreated. Mismatch with points → startup error log and ingestion jobs fail with an explicit message; run `make clean` or re-create the collection and re-index.
 
 ## Provider credentials from the UI
 

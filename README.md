@@ -1,18 +1,21 @@
 # Engram
 
-AI engineering knowledge assistant. Ingest docs, source files and public GitHub repositories, search them semantically, and ask questions answered by a tool-calling agent with verifiable citations.
+AI engineering knowledge assistant. Ingest docs, source files and public GitHub repositories, search them semantically, and ask a tool-calling agent that answers with citations. You can add remote MCP servers to give the agent more tools.
 
-- **Backend** — Python 3.12, FastAPI, SQLAlchemy (async), Alembic, LangChain, Qdrant, PostgreSQL
-- **Worker** — Postgres-backed job queue (`SKIP LOCKED`), parse → chunk → embed → index
-- **Frontend** — React, TypeScript, Vite, React Query
+- **Backend**: Python 3.12, FastAPI, SQLAlchemy (async), Alembic, LangChain, PostgreSQL, Qdrant
+- **Worker**: Postgres-backed job queue (`SKIP LOCKED`): parse, chunk, embed, index
+- **Frontend**: React 19, TypeScript, Vite, Tailwind, shadcn/ui, React Query
+- **Models**: local Ollama by default, open-weight OpenRouter models optional
 
 ## Quick start
 
+You need Docker and [Ollama](https://ollama.com) on the host.
+
 ```bash
-make models       # pull local models into Ollama (qwen3:30b-a3b, qwen3-embedding:0.6b)
-make setup        # creates backend/.env (add OPENROUTER_API_KEY to enable OpenRouter)
-make dev          # starts Ollama, runs the stack in the background, prints URLs
-make seed         # optional: index sample docs
+make models   # pull qwen3:30b-a3b and qwen3-embedding:0.6b
+make dev      # create backend/.env, start the stack in the background, print URLs
+make seed     # optional: index sample docs
+make stop     # stop everything
 ```
 
 | Service | URL |
@@ -21,29 +24,25 @@ make seed         # optional: index sample docs
 | API docs | http://localhost:8000/docs |
 | Qdrant dashboard | http://localhost:6333/dashboard |
 
-Chat runs on local Ollama models by default; open-weight OpenRouter models are selectable from the chat UI once `OPENROUTER_API_KEY` is set. Embeddings always use the configured `EMBEDDING_*` endpoint. Requires [Ollama](https://ollama.com) on the host. See [model providers](docs/model-providers.md).
+To use OpenRouter, add your key on the Settings page (or set `OPENROUTER_API_KEY` in `backend/.env`).
 
 ## Commands
 
-| Root | |
+| Command | |
 |---|---|
-| `make dev` / `make stop` | start stack in background and print URLs / stop all services and unload local models |
-| `make logs`, `make ps` | inspect |
-| `make migrate`, `make seed`, `make eval` | migrations, sample data, retrieval evaluation |
-| `make test` | backend unit tests + frontend typecheck/lint |
-| `make prod` | production build, frontend on http://localhost:3000 |
-| `make clean` | stop and remove volumes |
+| `make logs`, `make ps` | inspect the stack |
+| `make test` | backend unit tests, frontend typecheck and lint |
+| `make eval` | retrieval evaluation |
+| `make prod` | production build on http://localhost:3000 |
+| `make clean` | stop and delete all data |
 
-`backend/Makefile` and `frontend/Makefile` provide the same tasks for running on the host (`make -C backend run worker test`, `make -C frontend dev build`).
-
-## Configuration
-
-- `backend/.env` — single file with `local`, `dev` and `prod` sections; uncomment the one you need (`dev` is active by default for Docker).
-- `frontend/.env.local`, `.env.development`, `.env.production` — API base URL per mode.
+`backend/Makefile` and `frontend/Makefile` run the same tasks on the host.
 
 ## Docs
 
-- [Architecture](docs/architecture.md) — components, data model, pipeline, API
-- [Model providers](docs/model-providers.md) — Ollama / OpenRouter chat, embeddings
-- [Backend module contracts](docs/backend-modules.md) — internal interfaces
+- [Architecture](docs/architecture.md): start here
+- [Model providers](docs/model-providers.md)
+- [MCP servers](docs/mcp.md)
 - [PRD](docs/prd.md)
+
+Engram is single-user and has no authentication. Do not expose it to the internet. See [security](docs/architecture.md#16-security).

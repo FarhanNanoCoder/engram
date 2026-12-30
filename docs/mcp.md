@@ -1,17 +1,21 @@
 # Remote MCP servers
 
-Engram can connect to remote [Model Context Protocol](https://modelcontextprotocol.io) servers. Their tools are offered to the chat agent next to the built-in tools.
+Engram can connect to remote [Model Context Protocol](https://modelcontextprotocol.io) servers. Their tools are offered to the chat agent next to the built-in tools. See [architecture.md](architecture.md) for the full picture.
 
 ## Behaviour
 
 - Transports: `streamable_http` (default) and `sse` (legacy). Remote only — no stdio, nothing is spawned locally.
-- Adding or refreshing a server connects, runs `initialize` + `tools/list`, and caches the tool list in PostgreSQL. Chat turns use the cache to bind tools; a connection is opened only when the model calls one of that server's tools.
+- Adding or refreshing a server connects, runs `initialize` + `tools/list`, and caches the tool list in PostgreSQL. A failed connect clears the cached list and sets `status: error` with `last_error`. Chat turns use the cache to bind tools; a connection is opened only when the model calls one of that server's tools.
 - Only **enabled** servers with status `connected` contribute tools. Individual tools can be disabled per server.
 - Tool names exposed to the LLM: `mcp_<server_slug>_<tool>`, sanitized to `[a-zA-Z0-9_-]`, max 64 chars, unique. The description is prefixed with `[MCP: <server name>]`.
-- Arguments must be a JSON object; schema validation is left to the MCP server. Result: text content joined, truncated to `MCP_MAX_RESULT_CHARS`, returned to the model as untrusted output (same rule as retrieved documents). Non-text content is summarized as `[<type> content omitted]`. `isError` results and transport failures become a failed tool execution, not a failed chat.
+- Arguments must be a JSON object; schema validation is left to the MCP server. Result: text content joined, truncated to `MCP_MAX_RESULT_CHARS`, returned to the model as untrusted output (same rule as retrieved documents). If there is no content, structured content is returned as JSON. Non-text content is summarized as `[<type> content omitted]`. `isError` results and transport failures become a failed tool execution, not a failed chat.
 - Calls time out after `MCP_TIMEOUT_SECONDS`. Each call is persisted in `tool_executions` like built-in tools.
-- Headers (e.g. `Authorization: Bearer …`) are stored encrypted with the same Fernet key as provider credentials. The API returns header names only, never values.
+- Headers (e.g. `Authorization: Bearer …`) are stored encrypted with the same Fernet key as provider credentials. The API returns header names only, never values. At most 20 headers; names and values are validated. If they can no longer be decrypted, enter them again.
 - URL must be `http` or `https`. Single-user MVP: the backend will reach whatever URL the user enters (no SSRF allowlist yet).
+
+## UI
+
+A collapsible right sidebar, on every page (`frontend/src/features/mcp/`). Open it from the MCP button in the left sidebar footer or with Ctrl/Cmd+Shift+M. You can add, edit, refresh and delete servers, and switch individual tools on or off.
 
 ## Data
 
