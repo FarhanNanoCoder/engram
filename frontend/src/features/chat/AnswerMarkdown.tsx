@@ -1,7 +1,6 @@
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CITATION_PREFIX, linkCitations } from './citations';
-import styles from './AnswerMarkdown.module.css';
 
 interface Props {
   content: string;
@@ -11,7 +10,7 @@ interface Props {
 
 export function AnswerMarkdown({ content, citationIndexes, onCite }: Props) {
   return (
-    <div className={styles.markdown}>
+    <div className="markdown">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -27,7 +26,7 @@ export function AnswerMarkdown({ content, citationIndexes, onCite }: Props) {
             return (
               <button
                 type="button"
-                className={styles.citation}
+                className="text-link hover:bg-primary/15 focus-visible:ring-ring rounded px-0.5 text-xs font-semibold outline-none focus-visible:ring-2"
                 aria-label={`Show source ${index}`}
                 onClick={() => onCite(index)}
               >

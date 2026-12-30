@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { Spinner } from '../../components/ui/Spinner/Spinner';
-import type { MessageOut } from '../../types/api';
+import type { MessageOut } from '@/types/api';
 import { MessageBubble } from './MessageBubble';
-import styles from './MessageList.module.css';
+import { ThinkingIndicator } from './ThinkingIndicator';
 
 interface Props {
   messages: MessageOut[];
@@ -12,21 +11,22 @@ interface Props {
 
 export function MessageList({ messages, pendingMessage, pendingModel }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
+  const shown: Pick<MessageOut, 'role' | 'content' | 'meta'>[] = pendingMessage
+    ? [...messages, { role: 'user', content: pendingMessage, meta: null }]
+    : messages;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [messages.length, pendingMessage]);
 
   return (
-    <div className={styles.list} role="log" aria-live="polite" aria-relevant="additions">
-      {messages.map((message) => (
-        <MessageBubble key={message.id} message={message} />
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4" role="log" aria-live="polite" aria-relevant="additions">
+      {/* Messages are append-only; index keys keep the pending bubble from re-animating once saved. */}
+      {shown.map((message, position) => (
+        <MessageBubble key={position} message={message} />
       ))}
       {pendingMessage && (
-        <>
-          <MessageBubble message={{ role: 'user', content: pendingMessage, meta: null }} />
-          <Spinner label={pendingModel ? `Thinking with ${pendingModel}…` : 'Engram is thinking'} />
-        </>
+        <ThinkingIndicator label={pendingModel ? `Thinking with ${pendingModel}…` : 'Engram is thinking'} />
       )}
       <div ref={endRef} />
     </div>

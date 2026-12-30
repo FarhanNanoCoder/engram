@@ -1,6 +1,5 @@
-import type { ContextUsage } from '../../../types/api';
+import type { ContextUsage } from '@/types/api';
 import { formatPercent, formatTokens, SEGMENTS } from './contextStats';
-import styles from './ContextLegend.module.css';
 
 export function ContextLegend({ usage }: { usage: ContextUsage }) {
   const { context_window: window, used_tokens: used, breakdown } = usage;
@@ -10,13 +9,13 @@ export function ContextLegend({ usage }: { usage: ContextUsage }) {
   }
 
   return (
-    <ul className={styles.legend} aria-label="Context breakdown">
+    <ul className="flex flex-col gap-1" aria-label="Context breakdown">
       {rows.map(({ label, color, tokens }) => (
-        <li key={label} className={styles.row}>
-          <span className={styles.dot} style={{ background: color }} aria-hidden="true" />
-          <span className={styles.label}>{label}</span>
+        <li key={label} className="flex items-center gap-2 tabular-nums">
+          <span className="size-2 shrink-0 rounded-full border" style={{ background: color }} aria-hidden="true" />
+          <span className="flex-1">{label}</span>
           <span>{formatTokens(tokens)}</span>
-          {window && <span className={styles.percent}>{formatPercent(tokens, window)}</span>}
+          {window && <span className="text-muted-foreground min-w-9 text-right">{formatPercent(tokens, window)}</span>}
         </li>
       ))}
     </ul>

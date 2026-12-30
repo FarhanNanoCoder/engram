@@ -1,7 +1,0 @@
-.bar {
-  display: flex;
-  height: 10px;
-  overflow: hidden;
-  background: var(--ctx-free);
-  border-radius: var(--radius);
-}

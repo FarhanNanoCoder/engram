@@ -1,5 +1,5 @@
 import { Route, Routes } from 'react-router-dom';
-import { AppShell } from './components/layout/AppShell/AppShell';
+import { AppShell } from './components/layout/AppShell';
 import { ChatPage } from './pages/ChatPage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { IngestionPage } from './pages/IngestionPage';

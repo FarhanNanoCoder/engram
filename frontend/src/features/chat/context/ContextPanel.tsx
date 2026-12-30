@@ -1,18 +1,16 @@
-import type { MessageOut } from '../../../types/api';
+import type { MessageOut } from '@/types/api';
 import { ContextBar } from './ContextBar';
 import { ContextLegend } from './ContextLegend';
 import { formatPercent, formatTokens } from './contextStats';
+import { PanelSection } from './PanelSection';
 import { ThreadTotals } from './ThreadTotals';
-import styles from './ContextPanel.module.css';
 
 interface Props {
-  id: string;
-  hidden: boolean;
   messages: MessageOut[];
   contextLength: number | null;
 }
 
-export function ContextPanel({ id, hidden, messages, contextLength }: Props) {
+export function ContextPanel({ messages, contextLength }: Props) {
   const latest = [...messages].reverse().find((message) => message.role === 'assistant');
   const metadata = latest?.meta?.metadata;
   const usage = metadata?.context;
@@ -28,52 +26,46 @@ export function ContextPanel({ id, hidden, messages, contextLength }: Props) {
   }
 
   return (
-    <aside id={id} className={styles.panel} hidden={hidden} aria-label="Context">
-      <section>
-        <h2>Context window</h2>
-        <p className={styles.headline}>{headline}</p>
+    <div className="flex flex-col gap-6 px-4 pb-6 text-sm wrap-anywhere">
+      <PanelSection title="Context window">
+        <p className="text-lg font-semibold tabular-nums">{headline}</p>
         <ContextBar usage={usage} />
-        {!latest && contextLength && <p className={styles.note}>No turns yet</p>}
-      </section>
+        {!latest && contextLength && <p className="text-muted-foreground text-xs">No turns yet</p>}
+      </PanelSection>
       {usage && (
         <>
-          <section>
+          <PanelSection>
             <ContextLegend usage={usage} />
-            <p className={styles.note}>Estimated (tiktoken)</p>
-          </section>
-          <section>
-            <h2>Memory</h2>
+            <p className="text-muted-foreground text-xs">Estimated (tiktoken)</p>
+          </PanelSection>
+          <PanelSection title="Memory">
             <p>
-              History in context: {usage.history_messages_included} of{' '}
-              {usage.history_messages_total} messages
+              History in context: {usage.history_messages_included} of {usage.history_messages_total} messages
             </p>
             {usage.history_messages_included < usage.history_messages_total && (
-              <p className={styles.note}>
+              <p className="text-muted-foreground text-xs">
                 Older messages fall outside the memory window of {usage.memory_window} messages.
               </p>
             )}
-          </section>
+          </PanelSection>
         </>
       )}
       {metadata && (
-        <section>
-          <h2>Latest turn</h2>
+        <PanelSection title="Latest turn">
           <p>
             {metadata.model}
             {metadata.provider && ` · ${metadata.provider}`}
           </p>
-          <p className={styles.note}>
-            {metadata.retrieval_count} chunks retrieved · {latest?.meta?.sources?.length ?? 0}{' '}
-            sources
+          <p className="text-muted-foreground text-xs">
+            {metadata.retrieval_count} chunks retrieved · {latest?.meta?.sources?.length ?? 0} sources
           </p>
-        </section>
+        </PanelSection>
       )}
       {latest && (
-        <section>
-          <h2>Thread totals</h2>
+        <PanelSection title="Thread totals">
           <ThreadTotals messages={messages} />
-        </section>
+        </PanelSection>
       )}
-    </aside>
+    </div>
   );
 }

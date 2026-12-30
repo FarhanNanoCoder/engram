@@ -1,34 +1,37 @@
+import { UploadCloud } from 'lucide-react';
 import { useState, type DragEvent } from 'react';
-import { Card } from '../../components/ui/Card/Card';
-import { Spinner } from '../../components/ui/Spinner/Spinner';
-import { useUploadDocument } from '../../hooks/useUploadDocument';
+import { toast } from 'sonner';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
+import { useUploadDocument } from '@/hooks/useUploadDocument';
+import { cn } from '@/lib/utils';
 import { ALLOWED_EXTENSIONS, MAX_UPLOAD_MB, validateFile } from './fileValidation';
-import styles from './UploadDropzone.module.css';
 
 export function UploadDropzone() {
   const { mutateAsync } = useUploadDocument();
   const [dragging, setDragging] = useState(false);
-  const [uploading, setUploading] = useState(0);
-  const [notices, setNotices] = useState<string[]>([]);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const uploading = progress.total - progress.done;
 
   async function upload(file: File) {
     const invalid = validateFile(file);
-    if (invalid) return `${file.name}: ${invalid}`;
+    if (invalid) return void toast.error(`${file.name}: ${invalid}`);
     try {
       const { duplicate } = await mutateAsync(file);
-      return `${file.name}: ${duplicate ? 'already indexed' : 'queued for ingestion'}`;
+      toast.success(`${file.name}: ${duplicate ? 'already indexed' : 'queued for ingestion'}`);
     } catch (error) {
-      return `${file.name}: ${(error as Error).message}`;
+      toast.error(`${file.name}: ${(error as Error).message}`);
     }
   }
 
   async function uploadAll(files: File[]) {
-    setNotices([]);
-    setUploading((count) => count + files.length);
+    setProgress((current) => {
+      const idle = current.done === current.total;
+      return { done: idle ? 0 : current.done, total: (idle ? 0 : current.total) + files.length };
+    });
     for (const file of files) {
-      const notice = await upload(file);
-      setNotices((current) => [...current, notice]);
-      setUploading((count) => count - 1);
+      await upload(file);
+      setProgress((current) => ({ ...current, done: current.done + 1 }));
     }
   }
 
@@ -40,37 +43,49 @@ export function UploadDropzone() {
 
   return (
     <Card>
-      <h2>Upload documents</h2>
-      <label
-        className={`${styles.zone} ${dragging ? styles.dragging : ''}`}
-        onDragOver={(event) => {
-          event.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
-      >
-        <strong>Drop files here or browse</strong>
-        <span className="muted">PDF, Markdown, text and source code, up to {MAX_UPLOAD_MB} MB</span>
-        <input
-          type="file"
-          multiple
-          className="visually-hidden"
-          accept={ALLOWED_EXTENSIONS.join(',')}
-          onChange={(event) => {
-            void uploadAll(Array.from(event.target.files ?? []));
-            event.target.value = '';
+      <CardHeader>
+        <CardTitle>
+          <h2>Upload documents</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-3">
+        <label
+          className={cn(
+            'hover:border-primary hover:bg-primary/5 focus-within:border-ring focus-within:ring-ring/50 flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-6 text-center transition-colors focus-within:ring-[3px]',
+            dragging && 'border-primary bg-primary/10',
+          )}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
           }}
-        />
-      </label>
-      <div aria-live="polite">
-        {uploading > 0 && <Spinner label={`Uploading ${uploading} file(s)`} />}
-        {notices.map((notice, position) => (
-          <div key={position} className="muted">
-            {notice}
-          </div>
-        ))}
-      </div>
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+        >
+          <UploadCloud className={cn('text-link size-8 transition-transform', dragging && 'scale-125')} aria-hidden="true" />
+          <strong>Drop files here or browse</strong>
+          <span className="text-muted-foreground text-xs">
+            PDF, Markdown, text and source code, up to {MAX_UPLOAD_MB} MB
+          </span>
+          <input
+            type="file"
+            multiple
+            className="sr-only"
+            accept={ALLOWED_EXTENSIONS.join(',')}
+            onChange={(event) => {
+              void uploadAll(Array.from(event.target.files ?? []));
+              event.target.value = '';
+            }}
+          />
+        </label>
+        <div aria-live="polite">
+          {uploading > 0 && (
+            <div className="text-muted-foreground flex flex-col gap-1 text-xs">
+              <span>Uploading {uploading} file(s)</span>
+              <Progress value={(progress.done / progress.total) * 100} aria-label="Upload progress" />
+            </div>
+          )}
+        </div>
+      </CardContent>
     </Card>
   );
 }

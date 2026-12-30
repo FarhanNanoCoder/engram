@@ -1,45 +1,40 @@
-import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Button } from '../../components/ui/Button/Button';
-import { ErrorBanner } from '../../components/ui/ErrorBanner/ErrorBanner';
-import { useConversations } from '../../hooks/useConversations';
-import { useDeleteConversation } from '../../hooks/useDeleteConversation';
-import type { ConversationOut } from '../../types/api';
-import styles from './ConversationList.module.css';
+import { Plus } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Link } from 'react-router-dom';
+import { ErrorBanner } from '@/components/ErrorBanner';
+import { Button } from '@/components/ui/button';
+import { useConversations } from '@/hooks/useConversations';
+import { ConversationItem } from './ConversationItem';
 
 export function ConversationList({ activeId }: { activeId?: string }) {
   const { data = [], error } = useConversations();
-  const remove = useDeleteConversation();
-  const navigate = useNavigate();
-
-  function handleDelete({ id, title }: ConversationOut) {
-    if (!window.confirm(`Delete conversation "${title ?? 'Untitled'}"?`)) return;
-    remove.mutate(id, { onSuccess: () => id === activeId && navigate('/') });
-  }
 
   return (
-    <nav className={styles.panel} aria-label="Conversations">
-      <Link to="/" className={styles.new}>
-        New chat
-      </Link>
-      <ErrorBanner error={error ?? remove.error} />
-      <ul className={styles.list}>
-        {data.map((conversation) => (
-          <li key={conversation.id} className={styles.item}>
-            <NavLink
-              to={`/chat/${conversation.id}`}
-              className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''}`}
+    <nav
+      className="flex max-h-36 min-h-0 flex-col gap-2 overflow-y-auto border-b p-3 md:max-h-none md:border-r md:border-b-0"
+      aria-label="Conversations"
+    >
+      <Button asChild className="shrink-0">
+        <Link to="/">
+          <Plus />
+          New chat
+        </Link>
+      </Button>
+      <ErrorBanner error={error} />
+      <ul className="flex flex-col gap-0.5">
+        <AnimatePresence initial={false}>
+          {data.map((conversation) => (
+            <motion.li
+              key={conversation.id}
+              layout
+              initial={{ opacity: 0, x: -8 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -8 }}
             >
-              {conversation.title ?? 'Untitled'}
-            </NavLink>
-            <Button
-              variant="danger"
-              aria-label={`Delete ${conversation.title ?? 'Untitled'}`}
-              onClick={() => handleDelete(conversation)}
-            >
-              ×
-            </Button>
-          </li>
-        ))}
+              <ConversationItem conversation={conversation} active={conversation.id === activeId} />
+            </motion.li>
+          ))}
+        </AnimatePresence>
       </ul>
     </nav>
   );

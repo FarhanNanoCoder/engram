@@ -1,22 +1,31 @@
+import { motion } from 'motion/react';
 import { useState } from 'react';
-import type { MessageOut } from '../../types/api';
+import type { MessageOut } from '@/types/api';
 import { AnswerMarkdown } from './AnswerMarkdown';
 import { ChatMetaBar } from './ChatMetaBar';
 import { SourceList } from './SourceList';
 import { ToolTrace } from './ToolTrace';
-import styles from './MessageBubble.module.css';
+
+const ENTER = { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 } };
 
 export function MessageBubble({ message }: { message: Pick<MessageOut, 'role' | 'content' | 'meta'> }) {
   const [activeSource, setActiveSource] = useState<number | null>(null);
 
   if (message.role === 'user') {
-    return <article className={styles.user}>{message.content}</article>;
+    return (
+      <motion.article
+        {...ENTER}
+        className="bg-primary text-primary-foreground max-w-[80%] self-end rounded-2xl rounded-br-sm px-4 py-2.5 text-sm wrap-anywhere whitespace-pre-wrap"
+      >
+        {message.content}
+      </motion.article>
+    );
   }
 
   const { sources = [], tool_executions = [], metadata } = message.meta ?? {};
 
   return (
-    <article className={styles.assistant}>
+    <motion.article {...ENTER} className="bg-card/80 flex flex-col gap-3 rounded-2xl rounded-bl-sm border p-4 shadow-sm">
       <AnswerMarkdown
         content={message.content}
         citationIndexes={sources.map((source) => source.index)}
@@ -25,6 +34,6 @@ export function MessageBubble({ message }: { message: Pick<MessageOut, 'role' | 
       <SourceList sources={sources} activeIndex={activeSource} />
       <ToolTrace executions={tool_executions} />
       {metadata && <ChatMetaBar metadata={metadata} />}
-    </article>
+    </motion.article>
   );
 }

@@ -1,5 +1,5 @@
-import { Button } from '../../../components/ui/Button/Button';
-import styles from './ContextToggle.module.css';
+import { PanelRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 interface Props {
   open: boolean;
@@ -9,11 +9,14 @@ interface Props {
 
 export function ContextToggle({ open, controls, onToggle }: Props) {
   return (
-    <Button className={styles.toggle} aria-expanded={open} aria-controls={controls} onClick={onToggle}>
-      <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <path d="M15 4v16" />
-      </svg>
+    <Button
+      variant={open ? 'secondary' : 'ghost'}
+      size="sm"
+      aria-expanded={open}
+      aria-controls={open ? controls : undefined}
+      onClick={onToggle}
+    >
+      <PanelRight />
       Context
     </Button>
   );

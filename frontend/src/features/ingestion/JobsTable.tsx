@@ -1,7 +1,11 @@
-import { Button } from '../../components/ui/Button/Button';
-import { StatusBadge } from '../../components/ui/StatusBadge/StatusBadge';
-import { formatDate } from '../../lib/format';
-import type { JobOut } from '../../types/api';
+import { RotateCcw } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
+import { MotionRow } from '@/components/MotionRow';
+import { StatusBadge } from '@/components/StatusBadge';
+import { Button } from '@/components/ui/button';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { formatDate } from '@/lib/format';
+import type { JobOut } from '@/types/api';
 
 interface Props {
   jobs: JobOut[];
@@ -12,41 +16,44 @@ interface Props {
 
 export function JobsTable({ jobs, documentNames, retrying, onRetry }: Props) {
   return (
-    <div className="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            {['Document', 'Status', 'Stage', 'Retries', 'Created', 'Error', 'Actions'].map((heading) => (
-              <th key={heading} scope="col">
-                {heading}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          {['Document', 'Status', 'Stage', 'Retries', 'Created', 'Error', 'Actions'].map((heading) => (
+            <TableHead key={heading} scope="col">
+              {heading}
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <AnimatePresence initial={false}>
           {jobs.map((job) => (
-            <tr key={job.id}>
-              <td>{documentNames.get(job.document_id) ?? job.document_id.slice(0, 8)}</td>
-              <td>
+            <MotionRow key={job.id}>
+              <TableCell className="max-w-64 truncate font-medium">
+                {documentNames.get(job.document_id) ?? job.document_id.slice(0, 8)}
+              </TableCell>
+              <TableCell>
                 <StatusBadge status={job.status} />
-              </td>
-              <td className="muted">{job.stage ?? '-'}</td>
-              <td>
+              </TableCell>
+              <TableCell className="text-muted-foreground">{job.stage ?? '-'}</TableCell>
+              <TableCell className="tabular-nums">
                 {job.retry_count}/{job.max_retries}
-              </td>
-              <td className="muted">{formatDate(job.created_at)}</td>
-              <td className="error-text">{job.error_message}</td>
-              <td>
+              </TableCell>
+              <TableCell className="text-muted-foreground">{formatDate(job.created_at)}</TableCell>
+              <TableCell className="text-destructive max-w-72 text-xs whitespace-normal">{job.error_message}</TableCell>
+              <TableCell>
                 {job.status === 'FAILED' && (
-                  <Button disabled={retrying} onClick={() => onRetry(job.id)}>
+                  <Button variant="outline" size="sm" disabled={retrying} onClick={() => onRetry(job.id)}>
+                    <RotateCcw />
                     Retry
                   </Button>
                 )}
-              </td>
-            </tr>
+              </TableCell>
+            </MotionRow>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </AnimatePresence>
+      </TableBody>
+    </Table>
   );
 }

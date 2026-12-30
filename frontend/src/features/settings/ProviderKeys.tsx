@@ -1,16 +1,18 @@
-import { Button } from '../../components/ui/Button/Button';
-import { ErrorBanner } from '../../components/ui/ErrorBanner/ErrorBanner';
-import { Spinner } from '../../components/ui/Spinner/Spinner';
-import { useProviderCredentials } from '../../hooks/useProviderCredentials';
+import { ErrorBanner } from '@/components/ErrorBanner';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useProviderCredentials } from '@/hooks/useProviderCredentials';
 import { ProviderKeyCard } from './ProviderKeyCard';
 
 export function ProviderKeys() {
   const { data, error, isLoading, refetch } = useProviderCredentials();
-  if (isLoading) return <Spinner label="Loading settings" />;
+  if (isLoading) return <Skeleton className="h-56 rounded-xl" role="status" aria-label="Loading settings" />;
   return (
     <>
       <ErrorBanner error={error}>
-        <Button onClick={() => refetch()}>Retry</Button>
+        <Button variant="outline" size="sm" onClick={() => refetch()}>
+          Retry
+        </Button>
       </ErrorBanner>
       {data?.map((credential) => (
         <ProviderKeyCard key={credential.provider} credential={credential} />

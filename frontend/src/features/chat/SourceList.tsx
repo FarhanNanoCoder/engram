@@ -1,13 +1,12 @@
-import type { Source } from '../../types/api';
+import type { Source } from '@/types/api';
 import { SourceCard } from './SourceCard';
-import styles from './SourceList.module.css';
 
 export function SourceList({ sources, activeIndex }: { sources: Source[]; activeIndex: number | null }) {
   if (!sources.length) return null;
   return (
     <div>
-      <h2 className={styles.title}>Sources</h2>
-      <ul className={styles.list}>
+      <h2 className="text-muted-foreground mb-2 text-xs font-medium tracking-wider uppercase">Sources</h2>
+      <ul className="flex flex-col gap-2">
         {sources.map((source) => (
           <SourceCard key={source.index} source={source} active={source.index === activeIndex} />
         ))}

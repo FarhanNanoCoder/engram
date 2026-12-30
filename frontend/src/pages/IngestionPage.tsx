@@ -1,9 +1,9 @@
-import { PageContainer } from '../components/ui/PageContainer/PageContainer';
-import { JobsDashboard } from '../features/ingestion/JobsDashboard';
+import { PageContainer } from '@/components/PageContainer';
+import { JobsDashboard } from '@/features/ingestion/JobsDashboard';
 
 export function IngestionPage() {
   return (
-    <PageContainer title="Ingestion status">
+    <PageContainer title="Ingestion status" description="Track parsing, embedding and indexing jobs.">
       <JobsDashboard />
     </PageContainer>
   );

@@ -1,8 +1,9 @@
+import { ArrowUp } from 'lucide-react';
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Button } from '../../components/ui/Button/Button';
-import { Select } from '../../components/ui/Field/Select';
-import { useDocuments } from '../../hooks/useDocuments';
-import styles from './ChatComposer.module.css';
+import { OptionSelect } from '@/components/OptionSelect';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { useDocuments } from '@/hooks/useDocuments';
 
 interface Props {
   disabled: boolean;
@@ -31,31 +32,31 @@ export function ChatComposer({ disabled, onSend }: Props) {
   }
 
   return (
-    <form className={styles.composer} onSubmit={submit}>
+    <form className="mx-auto flex w-full max-w-3xl flex-col gap-2" onSubmit={submit}>
       {repositories.length > 0 && (
-        <Select
+        <OptionSelect
           label="Repository scope"
           value={repositoryId}
-          onChange={(event) => setRepositoryId(event.target.value)}
+          onChange={setRepositoryId}
           options={[
             { value: '', label: 'All knowledge' },
             ...repositories.map((repo) => ({ value: repo.id, label: repo.name })),
           ]}
         />
       )}
-      <div className={styles.inputRow}>
-        <textarea
-          className={styles.textarea}
+      <div className="bg-card focus-within:border-ring focus-within:ring-ring/40 flex items-end gap-2 rounded-xl border p-2 shadow-lg transition-shadow focus-within:ring-[3px]">
+        <Textarea
+          className="max-h-48 min-h-14 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
           aria-label="Message"
           placeholder="Ask about your docs and code. Shift+Enter for a new line."
-          rows={3}
+          rows={2}
           maxLength={4000}
           value={message}
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <Button type="submit" variant="primary" disabled={disabled || !message.trim()}>
-          Send
+        <Button type="submit" size="icon" aria-label="Send" disabled={disabled || !message.trim()}>
+          <ArrowUp />
         </Button>
       </div>
     </form>

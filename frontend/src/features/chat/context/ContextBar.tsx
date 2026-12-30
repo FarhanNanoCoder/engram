@@ -1,6 +1,5 @@
-import type { ContextUsage } from '../../../types/api';
+import type { ContextUsage } from '@/types/api';
 import { formatTokens, SEGMENTS } from './contextStats';
-import styles from './ContextBar.module.css';
 
 export function ContextBar({ usage }: { usage?: ContextUsage | null }) {
   const scale = usage ? Math.max(usage.context_window ?? 0, usage.used_tokens) : 0;
@@ -9,15 +8,14 @@ export function ContextBar({ usage }: { usage?: ContextUsage | null }) {
     : 'empty';
 
   return (
-    <div className={styles.bar} role="img" aria-label={`Context usage: ${summary}`}>
-      {usage &&
-        scale > 0 &&
-        SEGMENTS.map(({ key, color }) => (
-          <span
-            key={key}
-            style={{ width: `${((usage.breakdown[key] ?? 0) / scale) * 100}%`, background: color }}
-          />
-        ))}
+    <div className="flex h-2.5 overflow-hidden rounded-full bg-(--ctx-free)" role="img" aria-label={`Context usage: ${summary}`}>
+      {SEGMENTS.map(({ key, color }) => (
+        <span
+          key={key}
+          className="transition-[width] duration-200"
+          style={{ width: `${scale ? ((usage?.breakdown[key] ?? 0) / scale) * 100 : 0}%`, background: color }}
+        />
+      ))}
     </div>
   );
 }

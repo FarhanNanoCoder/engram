@@ -1,10 +1,11 @@
+import { Search } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { Button } from '../../components/ui/Button/Button';
-import { Card } from '../../components/ui/Card/Card';
-import { Input } from '../../components/ui/Field/Input';
-import { Select } from '../../components/ui/Field/Select';
-import { useDocuments } from '../../hooks/useDocuments';
-import type { SearchRequest, SourceType } from '../../types/api';
+import { LabeledInput } from '@/components/LabeledInput';
+import { OptionSelect } from '@/components/OptionSelect';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { useDocuments } from '@/hooks/useDocuments';
+import type { SearchRequest, SourceType } from '@/types/api';
 
 const SOURCE_TYPES: SourceType[] = ['pdf', 'markdown', 'text', 'code', 'github'];
 const ANY = { value: '', label: 'Any' };
@@ -45,39 +46,43 @@ export function SearchForm({ pending, onSearch }: Props) {
 
   return (
     <Card>
-      <form className="stack" onSubmit={submit}>
-        <Input
-          label="Query"
-          type="search"
-          required
-          maxLength={2000}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <div className="row">
-          <Input label="Top K" type="number" min={1} max={50} value={topK} onChange={(e) => setTopK(e.target.value)} />
-          <Input
-            label="Score threshold"
-            type="number"
-            min={0}
-            max={1}
-            step="any"
-            value={threshold}
-            onChange={(e) => setThreshold(e.target.value)}
+      <CardContent>
+        <form className="flex flex-col gap-4" onSubmit={submit}>
+          <LabeledInput
+            label="Query"
+            type="search"
+            required
+            maxLength={2000}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
           />
-          <Select label="Document" value={documentId} options={toOptions(false)} onChange={(e) => setDocumentId(e.target.value)} />
-          <Select label="Repository" value={repositoryId} options={toOptions(true)} onChange={(e) => setRepositoryId(e.target.value)} />
-          <Select
-            label="Source type"
-            value={sourceType}
-            options={[ANY, ...SOURCE_TYPES.map((type) => ({ value: type, label: type }))]}
-            onChange={(e) => setSourceType(e.target.value)}
-          />
-          <Button type="submit" variant="primary" disabled={pending}>
-            Search
-          </Button>
-        </div>
-      </form>
+          <div className="flex flex-wrap items-end gap-3">
+            <LabeledInput label="Top K" type="number" min={1} max={50} className="w-24" value={topK} onChange={(e) => setTopK(e.target.value)} />
+            <LabeledInput
+              label="Score threshold"
+              type="number"
+              min={0}
+              max={1}
+              step="any"
+              className="w-32"
+              value={threshold}
+              onChange={(e) => setThreshold(e.target.value)}
+            />
+            <OptionSelect label="Document" value={documentId} options={toOptions(false)} onChange={setDocumentId} />
+            <OptionSelect label="Repository" value={repositoryId} options={toOptions(true)} onChange={setRepositoryId} />
+            <OptionSelect
+              label="Source type"
+              value={sourceType}
+              options={[ANY, ...SOURCE_TYPES.map((type) => ({ value: type, label: type }))]}
+              onChange={setSourceType}
+            />
+            <Button type="submit" disabled={pending}>
+              <Search />
+              Search
+            </Button>
+          </div>
+        </form>
+      </CardContent>
     </Card>
   );
 }

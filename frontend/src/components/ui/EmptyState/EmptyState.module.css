@@ -1,9 +1,0 @@
-.empty {
-  padding: var(--space-6);
-  color: var(--muted);
-  text-align: center;
-}
-
-.empty strong {
-  color: var(--text);
-}

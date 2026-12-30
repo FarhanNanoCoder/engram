@@ -1,10 +1,9 @@
-import { formatDuration } from '../../lib/format';
-import type { ChatMetadata } from '../../types/api';
-import styles from './ChatMetaBar.module.css';
+import { formatDuration } from '@/lib/format';
+import type { ChatMetadata } from '@/types/api';
 
 export function ChatMetaBar({ metadata }: { metadata: ChatMetadata }) {
   return (
-    <ul className={styles.bar} aria-label="Response metadata">
+    <ul className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 font-mono text-[0.65rem]" aria-label="Response metadata">
       {metadata.provider && <li>{metadata.provider}</li>}
       <li>{metadata.model}</li>
       <li>{formatDuration(metadata.latency_ms)}</li>
