@@ -56,18 +56,39 @@ def _client() -> httpx.AsyncClient:
 def _check_status(response: httpx.Response) -> None:
     if response.status_code == 404:
         raise NotFoundError("Repository or branch not found")
+    if response.status_code in (403, 429):
+        raise UpstreamError("GitHub rate limit reached; set GITHUB_TOKEN or try again later")
     if not response.is_success:
         raise UpstreamError(f"GitHub returned {response.status_code}")
 
 
-async def resolve_default_branch(repo: GithubRepo) -> str:
+REF = re.compile(r"[0-9a-f]{40} refs/heads/([^\s\x00]+)")
+HEAD_SYMREF = re.compile(r"symref=HEAD:refs/heads/([^\s\x00]+)")
+
+
+async def list_branches(repo: GithubRepo) -> tuple[str | None, set[str]]:
+    # git's ref advertisement is not subject to the REST API rate limit
+    url = f"{repo.url}.git/info/refs?service=git-upload-pack"
     try:
-        async with _client() as client:
-            response = await client.get(f"https://api.github.com/repos/{repo.owner}/{repo.name}")
+        async with httpx.AsyncClient(
+            headers={"User-Agent": "engram"}, timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            response = await client.get(url)
     except httpx.HTTPError as exc:
         raise UpstreamError("Could not reach GitHub") from exc
-    _check_status(response)
-    return response.json()["default_branch"]
+    if response.status_code in (401, 404):
+        raise NotFoundError("Repository not found or not public")
+    if not response.is_success:
+        raise UpstreamError(f"GitHub returned {response.status_code}")
+    default = HEAD_SYMREF.search(response.text)
+    return (default[1] if default else None), set(REF.findall(response.text))
+
+
+async def resolve_default_branch(repo: GithubRepo) -> str:
+    default, _ = await list_branches(repo)
+    if not default:
+        raise ValidationError(f"{repo.owner}/{repo.name} has no default branch (is it empty?)")
+    return default
 
 
 def prefixes(tree: str) -> list[str]:
@@ -78,17 +99,10 @@ def prefixes(tree: str) -> list[str]:
 
 
 async def find_branch(repo: GithubRepo, candidates: list[str]) -> str:
-    base = f"https://api.github.com/repos/{repo.owner}/{repo.name}/branches"
-    try:
-        async with _client() as client:
-            for branch in candidates:
-                response = await client.get(f"{base}/{quote(branch, safe='')}")
-                if response.status_code == 404:
-                    continue
-                _check_status(response)
-                return branch
-    except httpx.HTTPError as exc:
-        raise UpstreamError("Could not reach GitHub") from exc
+    _, branches = await list_branches(repo)
+    for branch in candidates:
+        if branch in branches:
+            return branch
     raise ValidationError(f"Branch not found in {repo.owner}/{repo.name}, or it is not accessible")
 
 

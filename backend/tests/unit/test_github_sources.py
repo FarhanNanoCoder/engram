@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from app.core.config import settings
-from app.core.exceptions import ValidationError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.ingestion import sources
 from app.ingestion.sources import (
     GithubRepo,
@@ -78,12 +78,22 @@ def test_path_filter_and_truncation_count(monkeypatch):
 
 @pytest.fixture
 def github(monkeypatch):
+    refs = (
+        "001e# service=git-upload-pack\n0000"
+        f"0100{'a' * 40} HEAD\x00multi_ack symref=HEAD:refs/heads/main agent=git\n"
+        f"003f{'a' * 40} refs/heads/main\n"
+        f"0045{'b' * 40} refs/heads/feature/x\n0000"
+    )
+
     def handler(request):
-        branch = request.url.path.split("/branches/")[1]
-        return httpx.Response(200 if branch == "main" else 404)
+        assert request.url.path.endswith(".git/info/refs")
+        if "missing" in request.url.path:
+            return httpx.Response(401)
+        return httpx.Response(200, text=refs)
 
     transport = httpx.MockTransport(handler)
-    monkeypatch.setattr(sources, "_client", lambda: httpx.AsyncClient(transport=transport))
+    real = httpx.AsyncClient
+    monkeypatch.setattr(sources.httpx, "AsyncClient", lambda **kw: real(transport=transport))
 
 
 async def test_longest_existing_prefix_is_the_branch(github):
@@ -92,3 +102,13 @@ async def test_longest_existing_prefix_is_the_branch(github):
     assert await find_branch(repo, prefixes("main/docs")) == "main"
     with pytest.raises(ValidationError, match="Branch not found"):
         await find_branch(repo, ["nope"])
+
+
+async def test_default_branch_comes_from_git_refs(github):
+    assert await sources.resolve_default_branch(GithubRepo("acme", "repo")) == "main"
+    assert await find_branch(GithubRepo("acme", "repo"), prefixes("feature/x/src")) == "feature/x"
+
+
+async def test_private_or_missing_repository_is_not_found(github):
+    with pytest.raises(NotFoundError, match="not found or not public"):
+        await sources.resolve_default_branch(GithubRepo("acme", "missing"))
