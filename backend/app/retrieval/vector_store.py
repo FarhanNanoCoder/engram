@@ -1,0 +1,157 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Protocol
+from uuid import UUID
+
+from qdrant_client import AsyncQdrantClient, models
+from qdrant_client.http.exceptions import ApiException
+
+from app.core.config import settings
+from app.core.exceptions import UpstreamError
+
+INDEXED_FIELDS = ("document_id", "repository_id", "source_type", "chunk_type")
+BATCH_SIZE = 128
+
+
+@dataclass
+class VectorPoint:
+    id: str
+    vector: list[float]
+    payload: dict
+
+
+@dataclass
+class VectorHit:
+    payload: dict
+    score: float
+
+
+class VectorStore(Protocol):
+    async def ensure_collection(self) -> None: ...
+
+    async def upsert(self, points: list[VectorPoint]) -> None: ...
+
+    async def delete_document(self, document_id: UUID) -> None: ...
+
+    async def search(
+        self,
+        vector: list[float],
+        limit: int,
+        filters: dict[str, str] | None = None,
+        score_threshold: float | None = None,
+    ) -> list[VectorHit]: ...
+
+    async def list_document_chunks(self, document_id: UUID) -> list[dict]: ...
+
+    async def health(self) -> bool: ...
+
+
+@contextmanager
+def _upstream_errors() -> Iterator[None]:
+    try:
+        yield
+    except ApiException as exc:
+        raise UpstreamError("Vector store request failed") from exc
+
+
+def _filter(filters: dict[str, str] | None) -> models.Filter | None:
+    conditions = [
+        models.FieldCondition(key=key, match=models.MatchValue(value=value))
+        for key, value in (filters or {}).items()
+    ]
+    return models.Filter(must=conditions) if conditions else None
+
+
+class QdrantVectorStore:
+    def __init__(self, client: AsyncQdrantClient | None = None) -> None:
+        api_key = settings.qdrant_api_key
+        self._client = client or AsyncQdrantClient(
+            url=settings.qdrant_url,
+            api_key=(api_key.get_secret_value() or None) if api_key else None,
+        )
+        self._collection = settings.qdrant_collection
+
+    async def ensure_collection(self) -> None:
+        with _upstream_errors():
+            if not await self._client.collection_exists(self._collection):
+                try:
+                    await self._client.create_collection(
+                        self._collection,
+                        vectors_config=models.VectorParams(
+                            size=settings.embedding_dimensions, distance=models.Distance.COSINE
+                        ),
+                    )
+                except ApiException:
+                    # api and worker start together; the other one may have created it
+                    if not await self._client.collection_exists(self._collection):
+                        raise
+            for field in INDEXED_FIELDS:
+                await self._client.create_payload_index(
+                    self._collection, field, models.PayloadSchemaType.KEYWORD
+                )
+
+    async def upsert(self, points: list[VectorPoint]) -> None:
+        with _upstream_errors():
+            for start in range(0, len(points), BATCH_SIZE):
+                await self._client.upsert(
+                    self._collection,
+                    [
+                        models.PointStruct(id=p.id, vector=p.vector, payload=p.payload)
+                        for p in points[start : start + BATCH_SIZE]
+                    ],
+                )
+
+    async def delete_document(self, document_id: UUID) -> None:
+        with _upstream_errors():
+            await self._client.delete(
+                self._collection,
+                points_selector=models.FilterSelector(
+                    filter=_filter({"document_id": str(document_id)})
+                ),
+            )
+
+    async def search(
+        self,
+        vector: list[float],
+        limit: int,
+        filters: dict[str, str] | None = None,
+        score_threshold: float | None = None,
+    ) -> list[VectorHit]:
+        with _upstream_errors():
+            response = await self._client.query_points(
+                self._collection,
+                query=vector,
+                query_filter=_filter(filters),
+                limit=limit,
+                score_threshold=score_threshold,
+                with_payload=True,
+            )
+        return [VectorHit(point.payload, point.score) for point in response.points]
+
+    async def list_document_chunks(self, document_id: UUID) -> list[dict]:
+        payloads, offset = [], None
+        with _upstream_errors():
+            while True:
+                records, offset = await self._client.scroll(
+                    self._collection,
+                    scroll_filter=_filter({"document_id": str(document_id)}),
+                    limit=BATCH_SIZE,
+                    offset=offset,
+                )
+                payloads.extend(record.payload for record in records)
+                if offset is None:
+                    return sorted(payloads, key=lambda p: p["sequence"])
+
+    async def health(self) -> bool:
+        try:
+            await self._client.get_collections()
+        except Exception:
+            return False
+        return True
+
+
+@lru_cache
+def get_vector_store() -> VectorStore:
+    return QdrantVectorStore()
