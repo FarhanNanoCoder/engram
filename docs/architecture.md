@@ -121,7 +121,7 @@ Both read `backend/.env`. Use its `prod` section for a real deployment.
 | `make migrate` | `alembic upgrade head` |
 | `make seed` | upload the sample docs in `backend/tests/fixtures/docs` |
 | `make eval` | retrieval evaluation |
-| `make test` | backend unit tests, then frontend typecheck and lint |
+| `make test` | backend unit tests, then frontend typecheck, lint and unit tests |
 | `make prod` / `make prod-down` | production stack |
 | `make clean` | stop and delete volumes (all data) |
 
@@ -199,8 +199,8 @@ use a repository straight from the route.
     |                |                            |                | extracting (parse)    |
     |                |                            |                | chunking              |
     |                |                            |                | embedding ----------->|
-    |                |                            |                | indexing: delete old  |
-    |                |                            |                |   points, upsert ---->|
+    |                |                            |                | indexing: upsert ---->|
+    |                |                            |                |   then prune stale -->|
     |                |                            |<-- finalizing: chunk rows, COMPLETED   |
     | GET /documents (polls every 2 s while pending)               |                       |
 ```
@@ -238,7 +238,7 @@ Running a job twice gives the same result. Why it holds:
 
 - `documents.content_hash` is unique, so the same file (even under another name) registers once.
 - Point ids are `uuid5(document_id : sequence : content_hash)`.
-- Indexing deletes the document's points before inserting; chunk rows are replaced the same way.
+- Indexing upserts the new points first, then prunes the document's points that are no longer in the set, so a failed run never leaves it empty. Chunk rows are replaced in one transaction.
 - If a document is deleted mid-run, the worker removes any points it wrote for it.
 
 ### GitHub repositories
@@ -776,8 +776,7 @@ These end up in the browser, so never put secrets there.
 | What | Where | Run |
 |---|---|---|
 | Backend unit tests (offline) | `backend/tests/unit/` | `make test` |
-| Frontend typecheck and lint | `frontend/` | `make test` |
-| Frontend unit tests | `*.test.ts` in `features/chat/` | `make -C frontend test` |
+| Frontend typecheck, lint, unit tests | `frontend/` (`*.test.ts`) | `make test` |
 | Retrieval evaluation | `backend/tests/evaluation/` | `make seed`, then `make eval` |
 
 The evaluation runs labelled questions (`dataset.json`) against the sample docs and prints Precision@K,
@@ -795,8 +794,6 @@ Limits today:
 
 - Single user, no authentication, no SSRF allowlist.
 - No streaming; a local model can take a while to answer.
-- Reindex deletes old points just before inserting new ones. If the insert fails, the document has no
-  vectors until you retry.
 - Stale detection uses the last stage change. With several workers, a single stage longer than
   `JOB_STALE_AFTER_SECONDS` could be picked up twice.
 - `GET /documents` runs one job query per document.
