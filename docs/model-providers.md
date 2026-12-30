@@ -129,3 +129,17 @@ CustomModelOut { id, provider, model_id, display_name, context_length, supports_
 ```
 
 `GET /models`: each `ModelInfo` gains `custom: bool`, `display_name: str|null`, `supports_reasoning: bool|null`. For OpenRouter, custom models come first (`custom: true`), then the open-weight catalog without duplicates.
+
+### Finding models (search instead of typing ids)
+
+`GET /api/v1/settings/models/catalog?q=<text>&limit=20` searches OpenRouter's **full** catalog (cached, public, no key needed). Matching is case-insensitive over id and name; every whitespace/`-`/`/`-separated token of `q` must appear. Ranking: exact id, id prefix, name prefix, then free models first, then name. Empty `q` returns popular-first (free, tool-capable) results.
+
+```
+CatalogModelOut { id, name, description (≤200 chars), context_length, supports_tools, supports_reasoning, free, added: bool }
+```
+
+`POST /settings/models` with an unknown id answers 422 with up to 3 close matches in the message, e.g. `Model not found on OpenRouter. Did you mean: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free?` (matching ignores case and common suffixes such as `-bf16`, `-fp8`, `-instruct`).
+
+### One OpenRouter key
+
+There is exactly one OpenRouter key. `ProviderCredentialOut.api_key_preview` is filled for both sources (`database` and `env`). The UI shows the configured key and offers **Replace** (saved key or none) and **Remove** (saved key only); there is no second-key form.
