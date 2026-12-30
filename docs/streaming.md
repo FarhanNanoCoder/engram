@@ -58,3 +58,13 @@ If the turn fails with `error` and the conversation was created by this turn and
 ## Non-streaming `/chat`
 
 Unchanged contract. It runs the same code with a no-op event sink, so it also saves `trace`.
+
+## Retry a response
+
+Every assistant message can be regenerated in place.
+
+- `ChatRequest` gains `retry_message_id?: uuid` (an assistant message id). When set, `conversation_id` is required, `message` may be omitted (it is ignored), and provider/model/scope come from the request, so a retry can use a different model.
+- The turn re-asks the user message that precedes that assistant message. History = messages **before** that user message (same memory window rules). Later messages in the thread are left untouched.
+- On success the assistant message is updated in place (`content`, `meta`), its old `tool_executions` are replaced, and no new user message is created. The message id stays the same.
+- Errors and Stop behave as for a normal turn; a failed or stopped retry leaves the original answer unchanged (a stopped retry with partial text does replace it, marked `stopped`).
+- Works on `/chat` and `/chat/stream`. `start` gains `retry_message_id` (null for normal turns). Unknown id or an id from another conversation → 404; a user message id → 422.
