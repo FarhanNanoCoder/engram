@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from langchain_core.messages import AIMessageChunk
+from pydantic import ValidationError as PydanticError
 
 from app.agents import orchestrator as module
 from app.agents.agent_loop import AgentLoop
@@ -15,6 +16,7 @@ from app.agents.tool_markup import parse_tool_calls, strip_tool_markup
 from app.agents.tools.factory import build_registry
 from app.api.routes import chat as route
 from app.core.config import settings
+from app.core.exceptions import NotFoundError, ValidationError
 from app.schemas.chat import ChatRequest
 from tests.unit.test_orchestrator import HIT, FakeRetrieval
 
@@ -94,7 +96,7 @@ class StreamingLLM:
 
 @pytest.fixture
 def db(monkeypatch):
-    conversations, messages = {}, []
+    conversations, messages, deleted = {}, [], []
 
     class Session:
         async def __aenter__(self):
@@ -131,12 +133,21 @@ def db(monkeypatch):
             messages.append(SimpleNamespace(id=uuid4(), role=role, content=content, meta=meta))
             return messages[-1]
 
+        async def get(self, message_id):
+            return next((m for m in messages if m.id == message_id), None)
+
+        async def list_for_conversation(self, conversation_id, limit=None):
+            return list(messages)
+
         async def count(self, conversation_id):
             return len(messages)
 
     class Executions(Repository):
         async def add(self, *args, **kwargs):
             pass
+
+        async def delete_for_message(self, message_id):
+            deleted.append(message_id)
 
     async def resolve(provider, model):
         return "ollama", "m"
@@ -146,7 +157,9 @@ def db(monkeypatch):
     monkeypatch.setattr(module, "MessageRepository", Messages)
     monkeypatch.setattr(module, "ToolExecutionRepository", Executions)
     monkeypatch.setattr(route, "SessionLocal", Session)
-    return SimpleNamespace(conversations=conversations, messages=messages, session=Session)
+    return SimpleNamespace(
+        conversations=conversations, messages=messages, deleted=deleted, session=Session
+    )
 
 
 def orchestrator(llm):
@@ -339,3 +352,80 @@ def test_both_markup_formats_parse_for_known_tools_only():
     quoted = f"Models emit `<tool_call>` like:\n```\n{XML_CALL}\n```"
     assert parse_tool_calls(quoted, tools) == []
     assert strip_tool_markup(quoted) == quoted
+
+
+def two_turns(db):
+    conversation = SimpleNamespace(id=uuid4(), title="t")
+    db.conversations[conversation.id] = conversation
+    rows = [("user", "u0"), ("assistant", "a0"), ("user", "u1"), ("assistant", "a1")]
+    rows += [("user", "u2"), ("assistant", "a2")]
+    db.messages += [SimpleNamespace(id=uuid4(), role=r, content=c, meta={}) for r, c in rows]
+    return conversation.id
+
+
+def retry_request(db, at=3):
+    return ChatRequest(conversation_id=two_turns(db), retry_message_id=db.messages[at].id)
+
+
+@pytest.mark.parametrize("live", [False, True])
+async def test_retry_replaces_the_answer_in_place(db, live):
+    seen = []
+
+    class Recording(StreamingLLM):
+        async def astream(self, messages):
+            seen.extend(m.text for m in messages[1:])
+            async for chunk in super().astream(messages):
+                yield chunk
+
+    request = retry_request(db)
+    target = db.messages[3].id
+    agent = orchestrator(Recording([text("new")]))
+    if live:
+        events = [parse(b) async for b in route.event_stream(agent, request, None)]
+        assert events[0][1]["retry_message_id"] == str(target)
+        response = events[-1][1]["response"]
+    else:
+        response = (await agent.chat(db.session(), request)).model_dump(mode="json")
+
+    assert seen == ["u0", "a0", "u1"]
+    assert response["message_id"] == str(target)
+    assert response["metadata"]["context"]["history_messages_total"] == 2
+    assert [m.content for m in db.messages] == ["u0", "a0", "u1", "new", "u2", "a2"]
+    assert db.messages[3].id == target and db.deleted == [target]
+
+
+@pytest.mark.parametrize(("chunk", "content"), [(thought("hm"), "a1"), (text("part"), "part")])
+async def test_stopped_retry_only_replaces_with_text(db, chunk, content):
+    stream = route.event_stream(orchestrator(StreamingLLM([chunk, None])), retry_request(db), None)
+    await anext(stream)
+    await anext(stream)
+    await stream.aclose()
+    await asyncio.gather(*route._turns, return_exceptions=True)
+
+    assert len(db.messages) == 6 and db.messages[3].content == content
+    assert db.messages[3].meta.get("stopped", False) is (content == "part")
+
+
+async def test_failed_retry_leaves_the_original(db):
+    stream = route.event_stream(
+        orchestrator(StreamingLLM([RuntimeError("boom")])), retry_request(db), None
+    )
+    assert [parse(b)[0] async for b in stream] == ["start", "error"]
+    assert db.messages[3].content == "a1" and len(db.conversations) == 1 and db.deleted == []
+
+
+@pytest.mark.parametrize(("at", "error"), [(2, ValidationError), (None, NotFoundError)])
+async def test_retry_rejects_user_and_unknown_messages(db, at, error):
+    conversation_id = two_turns(db)
+    message_id = uuid4() if at is None else db.messages[at].id
+    request = ChatRequest(conversation_id=conversation_id, retry_message_id=message_id)
+    with pytest.raises(error):
+        await orchestrator(StreamingLLM()).chat(db.session(), request)
+
+
+def test_message_is_optional_only_for_a_retry():
+    ids = {"conversation_id": uuid4(), "retry_message_id": uuid4()}
+    assert ChatRequest(message="", **ids).message is None
+    for body in ({}, {"retry_message_id": uuid4()}):
+        with pytest.raises(PydanticError):
+            ChatRequest(**body)

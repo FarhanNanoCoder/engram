@@ -39,11 +39,14 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.1
     llm_timeout_seconds: float = 180
     llm_max_retries: int = 2
+    embedding_provider: Literal["ollama", "openai"] = "ollama"
     embedding_base_url: str = "http://host.docker.internal:11434/v1"
     embedding_api_key: SecretStr = SecretStr("ollama")
     embedding_model: str = "qwen3-embedding:0.6b"
     embedding_dimensions: int = 1024
     embedding_batch_size: int = 64
+    embedding_num_ctx: int = 2048
+    ollama_keep_alive: str = "2m"
     chunk_size_tokens: int = 800
     chunk_overlap_tokens: int = 120
     retrieval_top_k: int = 5

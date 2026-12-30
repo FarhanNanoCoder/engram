@@ -21,7 +21,10 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
 | `OPENROUTER_API_KEY` | empty | OpenRouter disabled when empty |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | |
 | `OPENROUTER_CHAT_MODEL` | `qwen/qwen3-30b-a3b` | default OpenRouter chat model |
-| `EMBEDDING_BASE_URL` | `http://host.docker.internal:11434/v1` | |
+| `EMBEDDING_PROVIDER` | `ollama` | `ollama` calls native `/api/embed`; `openai` calls `{EMBEDDING_BASE_URL}/embeddings` |
+| `EMBEDDING_BASE_URL` | `http://host.docker.internal:11434/v1` | a trailing `/v1` is dropped for the native call |
+| `EMBEDDING_NUM_CTX` | `2048` | Ollama context for the embedder; `/v1` ignores it and loads 32k (~5.7 GB vs ~1.1 GB) |
+| `OLLAMA_KEEP_ALIVE` | `2m` | idle models unload after this; `make ollama` passes it to `ollama serve` |
 | `EMBEDDING_API_KEY` | `ollama` | |
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | |
 | `EMBEDDING_DIMENSIONS` | `1024` | must match the model |

@@ -11,7 +11,7 @@ from app.agents.citations import strip_dangling_citations
 from app.agents.context_usage import summarize
 from app.agents.events import TurnRecorder
 from app.agents.llm import create_llm
-from app.agents.memory import load_history
+from app.agents.memory import as_history, load_history
 from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
 from app.agents.providers.catalog import context_window, resolve, supports_tools
 from app.agents.think import strip_think
@@ -20,7 +20,7 @@ from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
 from app.agents.tools.mcp_tool import load_mcp_tools
 from app.core.config import ProviderId, settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.core.text import strip_nul
 from app.db.models import Conversation
@@ -101,7 +101,11 @@ class ChatOrchestrator:
         window = await context_window(provider, model)
         use_tools = await supports_tools(provider, model)
         loop = await self._loop_for(provider, model)
-        history, history_total = await self._history(session, request.conversation_id)
+        if request.retry_message_id:
+            question, history, history_total = await self._retry_history(session, request)
+            request = request.model_copy(update={"message": question})
+        else:
+            history, history_total = await self._history(session, request.conversation_id)
         messages = [
             SystemMessage(_system_prompt(request, provider)),
             *history,
@@ -110,11 +114,14 @@ class ChatOrchestrator:
         ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
         included = len(history)
 
-        async def save(stopped: bool = False) -> ChatResponse:
+        async def save(stopped: bool = False) -> ChatResponse | None:
             result = turn.result
             if stopped:
-                partial = strip_tool_markup(strip_think(turn.answer))
-                result.answer = strip_nul(partial) or STOPPED_ANSWER
+                partial = strip_nul(strip_tool_markup(strip_think(turn.answer)))
+                # a retry stopped before any text keeps the original answer
+                if not partial and request.retry_message_id:
+                    return None
+                result.answer = partial or STOPPED_ANSWER
             usage = summarize(
                 result.breakdown or ContextBreakdown(),
                 result.answer,
@@ -128,7 +135,7 @@ class ChatOrchestrator:
             return await self._persist(
                 session,
                 conversation,
-                request.message,
+                request,
                 ctx,
                 turn,
                 usage,
@@ -151,6 +158,9 @@ class ChatOrchestrator:
                     "provider": provider,
                     "model": model,
                     "created": created,
+                    "retry_message_id": str(request.retry_message_id)
+                    if request.retry_message_id
+                    else None,
                 },
             )
         try:
@@ -189,6 +199,26 @@ class ChatOrchestrator:
         await session.close()
         return history, total
 
+    async def _retry_history(
+        self, session: AsyncSession, request: ChatRequest
+    ) -> tuple[str, list[BaseMessage], int]:
+        """The question behind the answer being retried, and the history before it."""
+        if await ConversationRepository(session).get(request.conversation_id) is None:
+            raise NotFoundError("Conversation not found")
+        rows = await MessageRepository(session).list_for_conversation(request.conversation_id)
+        at = next((i for i, m in enumerate(rows) if m.id == request.retry_message_id), None)
+        if at is None:
+            raise NotFoundError("Message not found")
+        if rows[at].role != "assistant":
+            raise ValidationError("Only assistant messages can be retried")
+        asked = next((i for i in reversed(range(at)) if rows[i].role == "user"), None)
+        if asked is None:
+            raise ValidationError("No user message precedes this answer")
+        start = max(asked - settings.memory_window_messages, 0)
+        question, history = rows[asked].content, as_history(rows[start:asked])
+        await session.close()
+        return question, history, asked
+
     async def _conversation(
         self, session: AsyncSession, request: ChatRequest, user_id: str | None
     ) -> Conversation:
@@ -205,7 +235,7 @@ class ChatOrchestrator:
         self,
         session: AsyncSession,
         conversation: Conversation,
-        question: str,
+        request: ChatRequest,
         ctx: ToolContext,
         turn: TurnRecorder,
         usage: ContextUsage,
@@ -232,19 +262,22 @@ class ChatOrchestrator:
             context=usage,
         )
         messages = MessageRepository(session)
-        await messages.add(conversation.id, "user", question)
-        reply = await messages.add(
-            conversation.id,
-            "assistant",
-            answer,
-            meta={
-                "sources": [s.model_dump(mode="json") for s in sources],
-                "tool_executions": [e.model_dump(mode="json") for e in executions],
-                "metadata": metadata.model_dump(mode="json"),
-                "trace": [item.model_dump(mode="json") for item in turn.trace],
-                "stopped": stopped,
-            },
-        )
+        meta = {
+            "sources": [s.model_dump(mode="json") for s in sources],
+            "tool_executions": [e.model_dump(mode="json") for e in executions],
+            "metadata": metadata.model_dump(mode="json"),
+            "trace": [item.model_dump(mode="json") for item in turn.trace],
+            "stopped": stopped,
+        }
+        if request.retry_message_id:
+            reply = await messages.get(request.retry_message_id)
+            if reply is None:
+                raise NotFoundError("Message was deleted while the answer was being generated")
+            reply.content, reply.meta = answer, meta
+            await ToolExecutionRepository(session).delete_for_message(reply.id)
+        else:
+            await messages.add(conversation.id, "user", request.message)
+            reply = await messages.add(conversation.id, "assistant", answer, meta=meta)
         for run in result.tool_runs:
             await ToolExecutionRepository(session).add(
                 conversation.id,
@@ -257,7 +290,7 @@ class ChatOrchestrator:
                 message_id=reply.id,
             )
         await ConversationRepository(session).touch(
-            conversation, title=None if conversation.title else question[:TITLE_LENGTH]
+            conversation, title=None if conversation.title else request.message[:TITLE_LENGTH]
         )
         response = ChatResponse(
             conversation_id=conversation.id,

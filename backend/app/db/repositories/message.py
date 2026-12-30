@@ -20,6 +20,9 @@ class MessageRepository:
         await self.session.flush()
         return message
 
+    async def get(self, message_id: UUID) -> Message | None:
+        return await self.session.get(Message, message_id)
+
     async def list_for_conversation(
         self, conversation_id: UUID, limit: int | None = None
     ) -> list[Message]:

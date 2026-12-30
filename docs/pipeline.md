@@ -150,7 +150,7 @@ again. The line numbers are what make citations exact later.
 ```
  "## Key rotation\n\nSigning keys rotate..."
                 |
-                |  POST {EMBEDDING_BASE_URL}/embeddings   (Ollama's OpenAI-style /v1/embeddings)
+                |  POST http://host.docker.internal:11434/api/embed   (Ollama native, num_ctx 2048)
                 |  model: qwen3-embedding:0.6b            (up to 64 texts per request)
                 v
  [0.013, -0.082, 0.041, ... ]   <- 1024 numbers

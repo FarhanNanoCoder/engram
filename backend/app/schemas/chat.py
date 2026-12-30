@@ -1,7 +1,7 @@
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, model_validator
 
 from app.core.config import ProviderId
 from app.core.text import strip_nul
@@ -9,15 +9,34 @@ from app.core.text import strip_nul
 
 class ChatRequest(BaseModel):
     conversation_id: UUID | None = None
-    message: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, min_length=1, max_length=4000),
-        BeforeValidator(strip_nul),
-    ]
+    message: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=4000),
+            BeforeValidator(strip_nul),
+        ]
+        | None
+    ) = None
+    retry_message_id: UUID | None = None
     repository_id: UUID | None = None
     document_id: UUID | None = None
     provider: ProviderId | None = None
     model: str | None = Field(None, max_length=200)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_message_on_retry(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("retry_message_id"):
+            return {k: v for k, v in data.items() if k != "message"}
+        return data
+
+    @model_validator(mode="after")
+    def _check_turn(self) -> "ChatRequest":
+        if self.retry_message_id is None and self.message is None:
+            raise ValueError("message is required")
+        if self.retry_message_id and self.conversation_id is None:
+            raise ValueError("conversation_id is required to retry")
+        return self
 
 
 class Source(BaseModel):

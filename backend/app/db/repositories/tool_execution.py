@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ToolExecution
@@ -34,6 +34,11 @@ class ToolExecutionRepository:
         self.session.add(execution)
         await self.session.flush()
         return execution
+
+    async def delete_for_message(self, message_id: UUID) -> None:
+        await self.session.execute(
+            delete(ToolExecution).where(ToolExecution.message_id == message_id)
+        )
 
     async def list_for_conversation(self, conversation_id: UUID) -> list[ToolExecution]:
         query = (

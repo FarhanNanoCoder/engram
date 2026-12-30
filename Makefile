@@ -25,7 +25,8 @@ ollama: ## Start Ollama on the host if it is not running
 	@command -v ollama >/dev/null || { echo "ollama is not installed - https://ollama.com/download"; exit 1; }
 	@curl -sf -m 2 $(OLLAMA_URL) >/dev/null || { \
 		ctx=$$(sed -n 's/^OLLAMA_CONTEXT_LENGTH=\([0-9]*\).*/\1/p' backend/.env 2>/dev/null); \
-		OLLAMA_CONTEXT_LENGTH=$${ctx:-32768} nohup ollama serve >/tmp/ollama.log 2>&1 & }
+		keep=$$(sed -n 's/^OLLAMA_KEEP_ALIVE=\([^ #]*\).*/\1/p' backend/.env 2>/dev/null); \
+		OLLAMA_CONTEXT_LENGTH=$${ctx:-32768} OLLAMA_KEEP_ALIVE=$${keep:-2m} nohup ollama serve >/tmp/ollama.log 2>&1 & }
 	@for i in 1 2 3 4 5 6 7 8 9 10; do \
 		curl -sf -m 1 $(OLLAMA_URL) >/dev/null && { echo "ollama running"; exit 0; }; sleep 1; \
 	done; echo "ollama is not reachable on :11434 - see /tmp/ollama.log"; exit 1

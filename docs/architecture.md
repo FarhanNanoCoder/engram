@@ -631,7 +631,9 @@ A key saved in Settings is checked against OpenRouter first, encrypted, and only
 ### Embeddings
 
 One fixed endpoint: `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`,
-`EMBEDDING_DIMENSIONS`. Sent in batches of `EMBEDDING_BATCH_SIZE` (64). It is not selectable per request
+`EMBEDDING_DIMENSIONS`. With `EMBEDDING_PROVIDER=ollama` (default) it calls Ollama's native `/api/embed`
+with `num_ctx=EMBEDDING_NUM_CTX` and `keep_alive=OLLAMA_KEEP_ALIVE`, which keeps the embedder near 1 GB.
+Sent in batches of `EMBEDDING_BATCH_SIZE` (64). It is not selectable per request
 because changing the model means re-indexing everything.
 
 ---
