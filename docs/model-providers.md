@@ -143,3 +143,17 @@ CatalogModelOut { id, name, description (≤200 chars), context_length, supports
 ### One OpenRouter key
 
 There is exactly one OpenRouter key. `ProviderCredentialOut.api_key_preview` is filled for both sources (`database` and `env`). The UI shows the configured key and offers **Replace** (saved key or none) and **Remove** (saved key only); there is no second-key form.
+
+### Local (Ollama) models from the UI
+
+The Local section works like the OpenRouter one: type an Ollama model name (e.g. `llama3.1:8b`, `qwen3:8b`) and an optional display name.
+
+- `POST /settings/models` accepts `provider: "ollama"`. Name format `[namespace/]name[:tag]` (lowercase letters, digits, `.`, `-`, `_`), max 200.
+- Installed already (`/api/tags`) → saved as `status: "ready"`. Capabilities come from `POST {OLLAMA_BASE_URL}/api/show`: `capabilities` contains `tools` / `thinking`; context length from `model_info["<arch>.context_length"]` capped by `OLLAMA_CONTEXT_LENGTH`. Embedding-only models (no `completion` capability) → 422 "This is an embedding model".
+- Not installed → saved as `status: "pulling"` and the API starts `POST /api/pull` (stream) in the background, updating `pull_progress` (0–100) and `status` (`ready` or `error` with `pull_error`). Ollama unreachable → 422 "Ollama is not running". Unknown name → pull fails → `status: "error"`, `pull_error: "Model not found in the Ollama library"`.
+- `POST /settings/models/{id}/pull` retries a failed pull. Deleting a custom entry never deletes the model from disk.
+- Models installed outside Engram still appear in the picker automatically (as before); custom entries add a display name and capability badges, and come first under "Your models".
+
+`custom_models` gains `status` (`ready` | `pulling` | `error`, default `ready`), `pull_progress` (int, nullable), `pull_error` (text, nullable). Migration `0005_custom_model_status`. `CustomModelOut` adds the same three fields. The UI polls `GET /settings/models` every 1 s while any entry is `pulling`.
+
+`GET /models` for Ollama: custom entries first (`custom: true`, `display_name`), only `ready` ones are selectable; `pulling` ones are not returned by `/models` until ready (the Settings list shows their progress).
