@@ -103,3 +103,29 @@ ProviderCredentialOut { provider: "openrouter", configured: bool, source: "datab
 ```
 
 Only `openrouter` accepts a key (Ollama needs none) → other providers 404. Verification: `GET {OPENROUTER_BASE_URL}/key` with the key; 401/403 → 422 "OpenRouter rejected the API key"; network failure → 502.
+
+## Custom OpenRouter models
+
+Users add OpenRouter models by id from the UI (Settings → OpenRouter models), with an optional display name. Added models appear first in the chat model picker under OpenRouter.
+
+- Allowed only when an OpenRouter key is configured (saved in Settings or `OPENROUTER_API_KEY`). Otherwise 422 "Add an OpenRouter API key first".
+- The id is checked against OpenRouter's **full** model list (`GET {OPENROUTER_BASE_URL}/models`, cached 10 min, not the open-weight filter). Unknown id → 422 "Model not found on OpenRouter". Format: `vendor/name[:tag]`, max 200 chars.
+- Stored capabilities from the catalog at add time: `context_length`, `supports_tools`, `supports_reasoning`, `free`. Refreshed whenever the catalog is fetched.
+- Models without tool support still work: the backend runs `search_documentation` with the user message first (request scope applied), puts the results in context, and asks the model once without tools. The trace shows that search step. The UI marks such models "no tools".
+- Reasoning models stream their thinking through the same `reasoning` path as other OpenRouter models.
+- `resolve(provider, model)` accepts a model if it is in the custom list or in the catalog.
+
+Table `custom_models`: `id` (uuid), `provider` (`openrouter`), `model_id`, `display_name` (nullable), `context_length`, `supports_tools`, `supports_reasoning`, `free`, `created_at`, `updated_at`; unique (`provider`, `model_id`). Migration `0004_custom_models`.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/settings/models` | | `CustomModelOut[]` |
+| POST | `/settings/models` | `{provider: "openrouter", model_id, display_name?}` | 201 `CustomModelOut` (409 if already added) |
+| PATCH | `/settings/models/{id}` | `{display_name}` | `CustomModelOut` |
+| DELETE | `/settings/models/{id}` | | 204 |
+
+```
+CustomModelOut { id, provider, model_id, display_name, context_length, supports_tools, supports_reasoning, free, created_at }
+```
+
+`GET /models`: each `ModelInfo` gains `custom: bool`, `display_name: str|null`, `supports_reasoning: bool|null`. For OpenRouter, custom models come first (`custom: true`), then the open-weight catalog without duplicates.

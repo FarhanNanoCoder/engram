@@ -25,7 +25,7 @@ A comment line `: ping` is sent every 15 s while idle. Response headers include 
 | `tool_start` | `{id, tool, input, step}` | the model asked for a tool; `id` = tool call id |
 | `tool_end` | `{id, tool, status: "completed"\|"failed", duration_ms, error, summary, retrieved_chunks}` | tool finished |
 | `answer` | `{delta: str}` | answer tokens of the current LLM call |
-| `answer_reset` | `{}` | the current LLM call turned out to request tools; text streamed as answer for this call moves into the latest thinking block (the UI drops it from the answer) |
+| `answer_reset` | `{}` | text streamed as answer for the current LLM call was not the answer: the call requested tools, or a `</think>` arrived for an implicit opening tag. That text moves into the latest thinking block (the UI drops it from the answer) |
 | `done` | `{response: ChatResponse}` | final, cleaned answer (citations fixed, `<think>` stripped), sources, tool executions, metadata. The UI replaces streamed text with `response.answer` |
 | `error` | `{detail: str, status: int}` | the turn failed; nothing more follows |
 
