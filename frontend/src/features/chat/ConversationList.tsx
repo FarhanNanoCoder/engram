@@ -11,7 +11,7 @@ export function ConversationList() {
 
   return (
     <nav
-      className="flex max-h-36 min-h-0 flex-col gap-2 overflow-y-auto border-b p-3 md:max-h-none md:border-r md:border-b-0"
+      className="bg-sidebar flex max-h-36 min-h-0 flex-col gap-2 overflow-y-auto border-b p-3 md:max-h-none md:border-r md:border-b-0"
       aria-label="Conversations"
     >
       <Button asChild className="shrink-0">

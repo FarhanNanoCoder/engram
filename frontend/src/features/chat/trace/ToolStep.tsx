@@ -22,7 +22,7 @@ export function ToolStep({ item }: { item: Tool }) {
       : [Check, 'text-success'];
 
   return (
-    <Collapsible className="bg-background/60 rounded-lg border text-xs">
+    <Collapsible className="rounded-lg border text-xs">
       <CollapsibleTrigger className="group hover:bg-accent/60 focus-visible:ring-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none focus-visible:ring-2">
         <Wrench className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
         <code className="shrink-0 font-mono font-medium">{item.tool}</code>
@@ -41,7 +41,7 @@ export function ToolStep({ item }: { item: Tool }) {
       {item.summary && <p className="text-muted-foreground px-2.5 pb-1.5 wrap-anywhere">{item.summary}</p>}
       <CollapsibleContent className="data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down overflow-hidden">
         <div className="flex flex-col gap-1 px-2.5 pb-2">
-          <pre className="bg-background max-h-48 overflow-auto rounded-md border p-2 font-mono">
+          <pre className="bg-muted/50 max-h-48 overflow-auto rounded-md border p-2 font-mono">
             {JSON.stringify(item.input, null, 2)}
           </pre>
           {item.error && <p className="text-destructive wrap-anywhere">{item.error}</p>}

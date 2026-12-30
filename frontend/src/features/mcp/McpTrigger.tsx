@@ -26,7 +26,7 @@ export function McpTrigger() {
           <span>MCP</span>
         </SidebarMenuButton>
         {!!connected && (
-          <SidebarMenuBadge className="bg-primary/20 text-link">
+          <SidebarMenuBadge className="bg-primary/10 text-link">
             {connected}
             <span className="sr-only"> connected servers</span>
           </SidebarMenuBadge>

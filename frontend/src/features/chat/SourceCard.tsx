@@ -30,7 +30,7 @@ export function SourceCard({ source, activation }: { source: Source; activation:
       <code className="text-muted-foreground font-mono text-xs">{source.location}</code>
       <details open={active || undefined}>
         <summary className="text-link cursor-pointer text-xs">Snippet</summary>
-        <pre className="bg-background mt-2 overflow-auto rounded-md border p-2 font-mono text-xs">{source.snippet}</pre>
+        <pre className="bg-muted/50 mt-2 overflow-auto rounded-md border p-2 font-mono text-xs">{source.snippet}</pre>
       </details>
     </li>
   );

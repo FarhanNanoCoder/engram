@@ -47,7 +47,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
 
   return (
     <section className="flex min-h-0 min-w-0 flex-col" aria-label="Chat">
-      <header className="flex items-center justify-between gap-3 border-b px-4 py-2">
+      <header className="flex items-center justify-between gap-3 h-14 shrink-0 border-b px-4">
         <h1 className="truncate text-sm font-semibold">{conversation.data?.title ?? 'New chat'}</h1>
         <ContextToggle open={panel.open} controls="context-panel" onToggle={panel.toggle} />
       </header>

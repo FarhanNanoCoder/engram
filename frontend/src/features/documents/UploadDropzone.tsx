@@ -61,8 +61,8 @@ export function UploadDropzone() {
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
         >
-          <UploadCloud className={cn('text-link size-8 transition-transform', dragging && 'scale-125')} aria-hidden="true" />
-          <strong>Drop files here or browse</strong>
+          <UploadCloud className={cn('text-link size-6 transition-transform', dragging && 'scale-125')} aria-hidden="true" />
+          <strong className="text-sm font-semibold">Drop files here or browse</strong>
           <span className="text-muted-foreground text-xs">
             PDF, Markdown, text and source code, up to {MAX_UPLOAD_MB} MB
           </span>

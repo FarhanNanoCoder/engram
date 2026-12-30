@@ -9,7 +9,7 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
     <Card className="animate-in fade-in slide-in-from-bottom-2 py-4 wrap-anywhere">
       <CardContent className="flex flex-col gap-3 px-4">
         <div className="flex flex-wrap items-start gap-3">
-          <span className="bg-primary/10 text-link flex size-10 shrink-0 items-center justify-center rounded-lg font-semibold uppercase" aria-hidden="true">
+          <span className="bg-primary/10 text-link flex size-9 shrink-0 items-center justify-center rounded-lg font-semibold uppercase" aria-hidden="true">
             {result.document_name.charAt(0)}
           </span>
           <div className="min-w-0 flex-1">
@@ -24,7 +24,7 @@ export function SearchResultCard({ result }: { result: SearchResult }) {
             {formatScore(result.score)}
           </div>
         </div>
-        <pre className="bg-background max-h-60 overflow-auto rounded-lg border p-3 font-mono text-xs whitespace-pre-wrap">
+        <pre className="bg-muted/50 max-h-60 overflow-auto rounded-lg border p-3 font-mono text-xs whitespace-pre-wrap">
           {result.content}
         </pre>
       </CardContent>

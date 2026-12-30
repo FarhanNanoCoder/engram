@@ -39,7 +39,7 @@ export function SourceList({ sources, citation, onCite, onClose }: Props) {
             <li key={source.index} className="max-w-full">
               <button
                 type="button"
-                className="bg-background/60 hover:bg-accent/60 focus-visible:ring-ring flex max-w-72 gap-1.5 rounded-full border px-2.5 py-0.5 text-xs outline-none focus-visible:ring-2"
+                className="bg-card hover:bg-accent focus-visible:ring-ring flex max-w-72 gap-1.5 rounded-full border px-2.5 py-0.5 text-xs outline-none focus-visible:ring-2"
                 title={`${source.document} ${source.location}`}
                 onClick={() => onCite(source.index)}
               >

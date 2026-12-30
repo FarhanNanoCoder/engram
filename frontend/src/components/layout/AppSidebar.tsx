@@ -34,12 +34,12 @@ export function AppSidebar() {
       <SidebarHeader className="flex-row items-center gap-2 border-b p-3 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-2">
         <Link
           to="/"
-          className="from-primary to-info flex size-8 shrink-0 items-center justify-center rounded-lg bg-linear-to-br text-white"
+          className="bg-primary text-primary-foreground flex size-8 shrink-0 items-center justify-center rounded-lg"
           aria-label="Home"
         >
           <Sparkles className="size-4" aria-hidden="true" />
         </Link>
-        <span className="text-gradient flex-1 truncate font-bold group-data-[collapsible=icon]:hidden">
+        <span className="flex-1 truncate text-base font-bold tracking-tight group-data-[collapsible=icon]:hidden">
           {import.meta.env.VITE_APP_NAME}
         </span>
         <Button
@@ -65,7 +65,7 @@ export function AppSidebar() {
                       asChild
                       isActive={active}
                       tooltip={label}
-                      className="text-muted-foreground data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=true]:shadow-primary/30 data-[active=true]:hover:bg-primary/90 data-[active=true]:hover:text-primary-foreground h-10 rounded-lg data-[active=true]:shadow-md"
+                      className="text-muted-foreground data-[active=true]:bg-primary/10 data-[active=true]:text-link data-[active=true]:hover:bg-primary/15 data-[active=true]:hover:text-link h-9 [&>svg]:size-[18px] group-data-[collapsible=icon]:[&>svg]:m-[-1px]"
                     >
                       <Link to={to} aria-current={active ? 'page' : undefined} onClick={() => setOpenMobile(false)}>
                         <Icon />

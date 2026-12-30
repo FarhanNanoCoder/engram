@@ -28,7 +28,7 @@ export function ConversationItem({ conversation }: { conversation: ConversationO
         className={({ isActive }) =>
           cn(
             'min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-sm transition-colors',
-            isActive ? 'bg-primary/15 text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+            isActive ? 'bg-accent text-foreground font-medium' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
           )
         }
       >

@@ -17,8 +17,8 @@ export function SettingsSection({ id, title, description, icon: Icon, status, ch
     <Card id={id} className="animate-in fade-in slide-in-from-bottom-2 motion-reduce:animate-none scroll-mt-4">
       <CardHeader className="border-b">
         <CardTitle className="flex items-center gap-3">
-          <span className="bg-primary/10 text-link flex size-10 shrink-0 items-center justify-center rounded-lg">
-            <Icon className="size-5" aria-hidden="true" />
+          <span className="bg-primary/10 text-link flex size-9 shrink-0 items-center justify-center rounded-lg">
+            <Icon className="size-[18px]" aria-hidden="true" />
           </span>
           <div className="flex flex-col gap-1">
             <h2 id={`${id}-title`}>{title}</h2>

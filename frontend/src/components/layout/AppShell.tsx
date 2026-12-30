@@ -16,10 +16,10 @@ export function AppShell({ rightSlot }: { rightSlot?: ReactNode }) {
       defaultOpen={!document.cookie.includes('sidebar_state=false')}
     >
       <AppSidebar />
-      <SidebarInset className="min-h-0 min-w-0 overflow-hidden bg-transparent">
+      <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
         <header className="flex items-center gap-2 border-b px-3 py-2 md:hidden">
           <SidebarTrigger />
-          <span className="text-gradient font-semibold">{import.meta.env.VITE_APP_NAME}</span>
+          <span className="font-semibold tracking-tight">{import.meta.env.VITE_APP_NAME}</span>
         </header>
         <motion.div
           key={section}

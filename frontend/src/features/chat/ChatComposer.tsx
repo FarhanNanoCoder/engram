@@ -61,17 +61,19 @@ export function ChatComposer({ draftKey, disabled, streaming, repositoryId, onRe
   return (
     <form className="mx-auto flex w-full max-w-3xl flex-col gap-2" onSubmit={submit}>
       {repositories.length > 0 && (
-        <OptionSelect
-          label="Repository scope"
-          value={repositoryId}
-          onChange={onRepositoryChange}
-          options={[
-            { value: '', label: 'All knowledge' },
-            ...repositories.map((repo) => ({ value: repo.id, label: repo.name })),
-          ]}
-        />
+        <div className="*:flex-row *:items-center *:gap-2">
+          <OptionSelect
+            label="Repository scope"
+            value={repositoryId}
+            onChange={onRepositoryChange}
+            options={[
+              { value: '', label: 'All knowledge' },
+              ...repositories.map((repo) => ({ value: repo.id, label: repo.name })),
+            ]}
+          />
+        </div>
       )}
-      <div className="bg-card focus-within:border-ring focus-within:ring-ring/40 flex items-end gap-2 rounded-xl border p-2 shadow-lg transition-shadow focus-within:ring-[3px]">
+      <div className="bg-card focus-within:border-ring focus-within:ring-ring/40 flex items-end gap-2 rounded-xl border p-2 shadow-sm transition-shadow focus-within:ring-[3px]">
         <Textarea
           className="max-h-48 min-h-14 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
           aria-label="Message"

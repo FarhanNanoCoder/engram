@@ -8,7 +8,7 @@ export function ContextBar({ usage }: { usage?: ContextUsage | null }) {
     : 'empty';
 
   return (
-    <div className="flex h-2.5 overflow-hidden rounded-full bg-(--ctx-free)" role="img" aria-label={`Context usage: ${summary}`}>
+    <div className="flex h-2 overflow-hidden rounded-full bg-(--ctx-free)" role="img" aria-label={`Context usage: ${summary}`}>
       {SEGMENTS.map(({ key, color }) => (
         <span
           key={key}

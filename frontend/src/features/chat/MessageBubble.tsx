@@ -68,7 +68,7 @@ export function MessageBubble({ message: saved, waiting, conversationId, retryDi
   }
 
   return (
-    <motion.article {...ENTER} className="bg-card/80 flex scroll-mt-4 flex-col gap-3 rounded-2xl rounded-bl-sm border p-4 shadow-sm">
+    <motion.article {...ENTER} className="bg-card flex scroll-mt-4 flex-col gap-3 rounded-2xl rounded-bl-sm border p-5">
       <TraceTimeline key={`trace-${attempt}`} trace={trace} live={live} />
       {live && !trace.length && !message.content && <ThinkingIndicator label={pendingLabel} />}
       {/* The server's placeholder for an empty stopped answer; the badge already says it. */}

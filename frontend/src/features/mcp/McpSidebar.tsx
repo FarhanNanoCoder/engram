@@ -41,7 +41,7 @@ export function McpSidebar() {
         <motion.aside
           id="mcp-panel"
           aria-label="MCP servers"
-          className="bg-sidebar/60 h-full shrink-0 overflow-hidden border-l"
+          className="bg-sidebar h-full shrink-0 overflow-hidden border-l"
           initial={{ width: 0, opacity: 0 }}
           animate={{ width: WIDTH, opacity: 1 }}
           exit={{ width: 0, opacity: 0 }}

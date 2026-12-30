@@ -37,7 +37,7 @@ export function ContextSidebar({ id, open, onClose, ...panel }: Props) {
         <motion.aside
           id={id}
           aria-label="Context"
-          className="bg-sidebar/60 shrink-0 overflow-hidden border-l"
+          className="bg-sidebar shrink-0 overflow-hidden border-l"
           initial={{ width: 0, opacity: 0 }}
           animate={{ width: 300, opacity: 1 }}
           exit={{ width: 0, opacity: 0 }}
