@@ -1,6 +1,6 @@
 # Model providers
 
-Engram runs chat and embeddings against OpenAI-compatible endpoints. Two chat providers are supported and selectable per request from the UI; embeddings use one fixed provider (changing it requires re-indexing).
+Engram runs chat and embeddings against OpenAI-compatible endpoints. Two chat providers are supported and selectable per request from the UI; embeddings use one fixed provider (changing it requires re-indexing: search only sees points made by the current `EMBEDDING_MODEL`).
 
 | Role | Default | Alternative |
 |---|---|---|
@@ -16,7 +16,7 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
 | `LLM_PROVIDER` | `ollama` | default chat provider: `ollama` \| `openrouter` |
 | `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama root (native API at `/api`, OpenAI-compatible at `/v1`) |
 | `OLLAMA_CHAT_MODEL` | `qwen3:30b-a3b` | default local chat model |
-| `OLLAMA_CONTEXT_LENGTH` | `32768` | context window reported for local models (display only, does not configure Ollama) |
+| `OLLAMA_CONTEXT_LENGTH` | `32768` | context window for local models: used for the token budget and the UI. `make ollama` also starts Ollama with it |
 | `OLLAMA_THINK` | `false` | append Qwen3 `/no_think` for hybrid builds (no effect on thinking-only builds) |
 | `OPENROUTER_API_KEY` | empty | OpenRouter disabled when empty |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | |
@@ -26,6 +26,8 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | |
 | `EMBEDDING_DIMENSIONS` | `1024` | must match the model |
 | `LLM_TIMEOUT_SECONDS` | `180` | local models are slower |
+| `CONTEXT_DEFAULT_TOKENS` | `32768` | window used when a model's window is unknown |
+| `COMPLETION_RESERVE_TOKENS` | `2048` | room kept free for the answer |
 
 See [architecture.md](architecture.md) for how providers fit into a chat turn.
 

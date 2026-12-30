@@ -1,8 +1,9 @@
 COMPOSE := docker compose
 PROD := $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml
 
-OLLAMA_CHAT_MODEL ?= qwen3:30b-a3b
-OLLAMA_EMBED_MODEL ?= qwen3-embedding:0.6b
+ENV_VALUE = $(shell sed -n 's/^$(1)=//p' backend/.env 2>/dev/null | tail -1)
+OLLAMA_CHAT_MODEL ?= $(or $(call ENV_VALUE,OLLAMA_CHAT_MODEL),qwen3:30b-a3b)
+OLLAMA_EMBED_MODEL ?= $(or $(call ENV_VALUE,EMBEDDING_MODEL),qwen3-embedding:0.6b)
 OLLAMA_URL := http://localhost:11434/api/version
 
 .PHONY: help setup models ollama dev stop logs ps restart migrate seed eval test shell prod prod-down clean

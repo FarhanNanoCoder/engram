@@ -15,7 +15,7 @@ You need Docker and [Ollama](https://ollama.com) on the host.
 make models   # pull qwen3:30b-a3b and qwen3-embedding:0.6b
 make dev      # create backend/.env, start the stack in the background, print URLs
 make seed     # optional: index sample docs
-make stop     # stop everything
+make stop     # stop everything, including local models in memory
 ```
 
 | Service | URL |
@@ -26,17 +26,20 @@ make stop     # stop everything
 
 To use OpenRouter, add your key on the Settings page (or set `OPENROUTER_API_KEY` in `backend/.env`).
 
+On Linux, start Ollama with `OLLAMA_HOST=0.0.0.0` so the containers can reach it. For a real domain, add
+it to `ALLOWED_HOSTS` and `CORS_ORIGINS`. All ports listen on `127.0.0.1` only.
+
 ## Commands
 
 | Command | |
 |---|---|
 | `make logs`, `make ps` | inspect the stack |
-| `make test` | backend unit tests, frontend typecheck and lint |
+| `make test` | backend unit tests, frontend typecheck, lint and tests (all in Docker) |
 | `make eval` | retrieval evaluation |
 | `make prod` | production build on http://localhost:3000 |
 | `make clean` | stop and delete all data |
 
-`backend/Makefile` and `frontend/Makefile` run the same tasks on the host.
+To run without Docker for the app itself, see [running without Docker](docs/architecture.md#running-without-docker).
 
 ## Docs
 

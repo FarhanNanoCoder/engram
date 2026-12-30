@@ -49,6 +49,9 @@ PostgreSQL holds facts (documents, jobs, chats). Qdrant holds vectors and chunk 
                         |            :8000           +---+    +--------------------------+
                         +--+----------+-----------+--+   |    +--------------------------+
                            |          |           |      +--->|  Remote MCP servers      |
+                           |          |           |      |    +--------------------------+
+                           |          |           |      |    +--------------------------+
+                           |          |           |      +--->|  GitHub API (branches)   |
                            |          |           |           +--------------------------+
               +------------v--+   +---v------+    |           +--------------------------+
               |  PostgreSQL   |   |  Qdrant  |    +---------->|  Ollama on the host      |
@@ -61,7 +64,8 @@ PostgreSQL holds facts (documents, jobs, chats). Qdrant holds vectors and chunk 
 ```
 
 In dev the browser calls the API directly on `:8000`. In prod nginx proxies `/api/` to the backend.
-The API and the worker never talk to each other; the `ingestion_jobs` table is their queue.
+The API and the worker never talk to each other; the `ingestion_jobs` table is their queue. The API also
+calls GitHub when you register a repository, to find or check the branch.
 
 ---
 
@@ -94,7 +98,8 @@ files to the `uploads` volume and the worker reads them from there.
 
 Start order: `postgres` healthy and `qdrant` started, then `backend`, then `worker` once the backend
 health check passes. `backend/scripts/entrypoint.sh` runs `alembic upgrade head` before uvicorn, with
-`--reload` when `APP_ENV` is `dev` or `local`.
+`--reload` when `APP_ENV` is `dev` or `local`. The Postgres health check connects over TCP
+(`-h 127.0.0.1`), so it does not pass while the database is still initialising.
 
 The Postgres host port is `5433` to avoid clashing with a local install. Override with `POSTGRES_HOST_PORT`.
 
@@ -106,10 +111,27 @@ The Postgres host port is `5433` to avoid clashing with a local install. Overrid
 | Frontend | Vite, hot reload, `:5173` | nginx serving the build, `:3000` |
 | Backend code | bind-mounted `./backend` | baked into the image |
 | Published ports | 5173, 8000, 6333, 5433 | 3000 only |
+| Bound to | `127.0.0.1` | `127.0.0.1` |
+| `APP_ENV` | from `backend/.env` | forced to `prod` (no reload) |
 | Python deps | `requirements-dev.txt` | `requirements.txt` |
 | Restart policy | none | `unless-stopped` |
 
-Both read `backend/.env`. Use its `prod` section for a real deployment.
+Both read `backend/.env`. Use its `prod` section for a real deployment, and add your domain to both
+`ALLOWED_HOSTS` and `CORS_ORIGINS`. Ports are bound to this machine only, so a public deployment needs
+a proxy in front.
+
+### nginx (prod)
+
+```
+ request
+   |
+   +-- /api/*     --> backend:8000   (name looked up again every 10 s, so a new container is found)
+   +-- /assets/*  --> file or 404    Cache-Control: public, max-age=31536000, immutable
+   +-- the rest   --> file or index.html                        Cache-Control: no-cache
+```
+
+Built asset names change with their content, so they can be cached for a year. `index.html` is always
+rechecked. Every response also gets `nosniff`, `X-Frame-Options: DENY` and a referrer policy.
 
 ### Make targets (root `Makefile`)
 
@@ -117,15 +139,20 @@ Both read `backend/.env`. Use its `prod` section for a real deployment.
 |---|---|
 | `make setup` | create `backend/.env` with a random `SECRET_KEY` (only if missing) |
 | `make models` | `ollama pull` the embedding and chat models |
-| `make dev` | setup, start Ollama if needed, build and start in the background, wait, print URLs |
-| `make stop` | stop the stack and unload the local models from memory |
+| `make ollama` | check Ollama is installed, start it if needed, wait until it answers |
+| `make dev` | setup, ollama, build and start in the background (fresh anonymous volumes), wait, print URLs |
+| `make stop` | stop dev and prod stacks and orphans, a Vite started from `frontend/`, unload local models |
 | `make logs` / `make ps` / `make restart` | follow logs / status / restart api and worker |
 | `make migrate` | `alembic upgrade head` |
 | `make seed` | upload the sample docs in `backend/tests/fixtures/docs` |
 | `make eval` | retrieval evaluation |
-| `make test` | backend unit tests, then frontend typecheck, lint and unit tests |
+| `make test` | backend unit tests, then frontend typecheck, lint and tests, all in Docker |
 | `make prod` / `make prod-down` | production stack |
 | `make clean` | stop and delete volumes (all data) |
+
+`make ollama` passes `OLLAMA_CONTEXT_LENGTH` from `backend/.env` to the Ollama it starts. An Ollama
+that is already running keeps its own setting. On Linux, containers reach Ollama only if it was started
+with `OLLAMA_HOST=0.0.0.0`.
 
 ---
 
@@ -157,20 +184,21 @@ use a repository straight from the route.
 | Path | Job |
 |---|---|
 | `main.py` | app setup: middleware, CORS, error handlers, ensure the Qdrant collection |
-| `api/` | routes, `dependencies.py`, `middleware.py` (request id and latency) |
+| `api/` | routes, `dependencies.py`, `middleware.py` (request id, latency, origin check, body limit) |
 | `schemas/` | request and response models |
-| `core/` | `config`, `logging`, `exceptions`, `crypto`, `tokens`, `observability` |
+| `core/` | `config`, `logging`, `exceptions`, `crypto`, `tokens`, `text`, `observability` |
 | `db/` | `session.py`, `models/`, `repositories/`, `migrations/` |
 | `ingestion/` | `service` (register, retry, delete), `pipeline`, `parsers/`, `chunkers/`, `embedding`, `sources` (GitHub) |
 | `retrieval/` | `vector_store` (Qdrant), `retriever` (dedupe), `service`, `context` (builds `<source>` blocks) |
-| `agents/` | `orchestrator`, `agent_loop`, `tools/`, `chains/`, `providers/`, prompts, memory, citations, `think`, `context_usage` |
+| `agents/` | `orchestrator`, `agent_loop`, `budget`, `tools/`, `chains/`, `providers/`, prompts, memory, citations, `think`, `context_usage` |
 | `mcp/` | `client`, `service`, `naming`, `headers`, `results` |
 | `workers/` | `ingestion_worker` |
 
 ### Conventions
 
 - Everything is async (SQLAlchemy + asyncpg, httpx, `AsyncQdrantClient`).
-- Repositories only `flush()`. Services (and the few direct routes) `commit()`, so one request is one unit of work.
+- Repositories only `flush()`. Services (and the few direct routes) `commit()`. Slow work (the model, MCP)
+  runs with no session open.
 - Services raise `AppError` subclasses (`core/exceptions.py`). A global handler turns them into
   `{"detail": "..."}`: 400, 404 `NotFoundError`, 409 `ConflictError`, 413 `PayloadTooLargeError`,
   422 `ValidationError`, 502 `UpstreamError`. Anything else is a logged 500.
@@ -190,7 +218,7 @@ use a repository straight from the route.
     |--------------->| check name, type, size     |                |                       |
     |                | sha256(content)            |                |                       |
     |                |--- hash known? ----------->|                |                       |
-    |                |    yes: 200, duplicate=true|                |                       |
+    |                |    yes: 200, duplicate=true (unless FAILED: new job, 202)           |
     |                | no: documents (PENDING)    |                |                       |
     |                |     + job (QUEUED), file ->|                |                       |
     |<--- 202 -------|                            |                |                       |
@@ -200,9 +228,9 @@ use a repository straight from the route.
     |                |                            |    SKIP LOCKED |                       |
     |                |                            |                | extracting (parse)    |
     |                |                            |                | chunking              |
-    |                |                            |                | embedding ----------->|
-    |                |                            |                | indexing: upsert ---->|
-    |                |                            |                |   then prune stale -->|
+    |                |                            |                | embedding: per batch, |
+    |                |                            |                |  embed and upsert --->|
+    |                |                            |                | indexing: prune ----->|
     |                |                            |<-- finalizing: chunk rows, COMPLETED   |
     | GET /documents (polls every 2 s while pending)               |                       |
 ```
@@ -211,25 +239,41 @@ The API only records the work and returns at once. The worker claims one job at 
 `SELECT ... FOR UPDATE SKIP LOCKED`, so several workers can share the queue without taking the same job.
 When idle it sleeps `WORKER_POLL_INTERVAL_SECONDS` (2). Each stage is committed, so the UI can show it.
 
+Two caps stop a huge file from taking over: `MAX_EXTRACTED_CHARS` (5,000,000) and
+`MAX_CHUNKS_PER_DOCUMENT` (5000). Over either one, the job fails with a clear message.
+
 Code: `ingestion/service.py`, `ingestion/pipeline.py`, `workers/ingestion_worker.py`.
 
 ### Job states
 
 ```
-                  claim_next                       success
-     +--------+ --------------> +---------+ -------------------> +-----------+
-     | QUEUED |                 | RUNNING |                      | COMPLETED |
-     +--------+ <-------------- +----+----+                      +-----------+
-         ^        stale: not         |
-         |        updated for        | error: retry_count + 1
-         |        600 s              v
-         |                      +---------+
-         +----------------------| FAILED  |
-            POST /ingestion/    +---------+
-            {job_id}/retry  (only while retry_count < max_retries)
+                         claim_next                        success
+            +--------+ ----------------> +---------+ -------------------> +-----------+
+  new job ->| QUEUED |                   | RUNNING |                      | COMPLETED |
+            +--------+ <---------------- +----+----+                      +-----------+
+              ^    ^     SIGTERM: no count    |
+              |    |     stale: count + 1     | error: count + 1
+              |    |                          | stale and count reached max
+              |    |                          v
+              |    |                     +---------+
+              |    +---------------------| FAILED  |
+              |   POST /ingestion/       +----+----+
+              |   {job_id}/retry              |
+              |   (only while count < max)    |
+              +-------------------------------+
+                  re-upload or reindex: a NEW job, count starts at 0
 ```
 
-Retries are manual. Stale requeue covers a worker that died mid-job (`JOB_STALE_AFTER_SECONDS`).
+"count" is `retry_count`; "max" is `max_retries` (`JOB_MAX_RETRIES`, 3).
+
+- **Errors** fail the job. Retrying is manual.
+- **Stale** means a `RUNNING` job not updated for `JOB_STALE_AFTER_SECONDS` (600): its worker died. It
+  counts as an attempt. At the limit the job fails with
+  "Worker stopped while processing (attempt limit reached)".
+- **SIGTERM** (for example `make stop`) puts the running job back in the queue without counting it.
+- **Failed documents**: uploading or registering the same thing again queues a new job and replies
+  `duplicate=false`.
+
 The document mirrors the job: `PENDING` → `PROCESSING` → `COMPLETED` or `FAILED`.
 
 `POST /documents/{id}/reindex` creates a **new** job. It returns 409 if the latest one is queued or running.
@@ -240,28 +284,40 @@ Running a job twice gives the same result. Why it holds:
 
 - `documents.content_hash` is unique, so the same file (even under another name) registers once.
 - Point ids are `uuid5(document_id : sequence : content_hash)`.
-- Indexing upserts the new points first, then prunes the document's points that are no longer in the set, so a failed run never leaves it empty. Chunk rows are replaced in one transaction.
+- New points are upserted batch by batch. Old ones are pruned only after every batch succeeded, so a failed
+  run never leaves a document empty. Chunk rows are replaced in one transaction.
+- A failed first-time ingestion (never indexed before) drops whatever points it wrote, so partial
+  documents never show up in search.
+- Delete removes the database row first, then the vectors, then the uploaded file.
 - If a document is deleted mid-run, the worker removes any points it wrote for it.
 
 ### GitHub repositories
 
 ```
  POST /documents/github {url, branch?}
-   |  url must be https://github.com/<owner>/<repo>[/tree/<branch>]
-   |  no branch? ask api.github.com for the default branch
+   |  url must be https://github.com/<owner>/<repo>[/tree/<branch>[/<path>]]
    v
- one documents row: source_type=github, content_hash=sha256("github:<url>@<branch>"), meta.branch
+ find the branch (api.github.com)
+   |  branch given       -> check it exists
+   |  /tree/... in url   -> longest existing branch prefix; the rest is a path filter
+   |  neither            -> the default branch
+   |  no such branch     -> 422
+   v
+ one documents row: source_type=github, content_hash=sha256("github:<url>@<branch>[:<path>]")
    |
    v   worker, "extracting"
  download tarball from codeload.github.com (max 200 MB), read it in memory
    |  keep allowed extensions (no PDF), skip node_modules/.git/dist/build/vendor/venv,
-   |  skip binaries and files over GITHUB_MAX_FILE_KB, stop at GITHUB_MAX_FILES
+   |  keep only <path> if set, skip binaries and files over GITHUB_MAX_FILE_KB,
+   |  stop at GITHUB_MAX_FILES
    v
  normal chunk -> embed -> index; every chunk keeps its file_path inside the repo
 ```
 
-A whole repository is one document. Its id is the `repository_id` used in search filters. Nothing is
-written to disk or executed. Use reindex to pull the latest commits.
+A whole repository (or one folder of it, as a separate document) is one document. Its id is the
+`repository_id` used in search filters. Nothing is written to disk or executed. Use reindex to pull the
+latest commits. If the file limit cut some files off, `meta` records
+`{truncated: true, files_indexed, files_total}` and the UI shows a Truncated badge.
 
 ### Dimension-mismatch guard
 
@@ -297,19 +353,23 @@ Chunks are at most `CHUNK_SIZE_TOKENS` (800) with `CHUNK_OVERLAP_TOKENS` (120) o
 ### Qdrant
 
 Collection `QDRANT_COLLECTION` (`engineering_knowledge`). Keyword payload indexes on `document_id`,
-`repository_id`, `source_type`, `chunk_type`.
+`repository_id`, `source_type`, `content_kind`, `chunk_type`,
+`embedding_model`.
 
 ```json
 {
   "chunk_id": "uuid", "document_id": "uuid", "repository_id": "uuid or null",
-  "document_name": "auth-service.md", "source_type": "markdown", "file_path": "auth-service.md",
+  "document_name": "auth-service.md", "source_type": "markdown", "content_kind": "markdown",
+  "file_path": "auth-service.md",
   "chunk_type": "section", "content": "...", "start_line": 20, "end_line": 55,
   "sequence": 3, "content_hash": "sha256", "embedding_model": "qwen3-embedding:0.6b"
 }
 ```
 
 The chunk text lives here, not in Postgres. `document_chunks` only mirrors position data.
-All files of a repository have `source_type: "github"`.
+All files of a repository have `source_type: "github"`. `content_kind` says what each file really is, so
+filtering on `source_type=code` also finds code from repositories. Repositories indexed before this field
+existed need a reindex.
 
 ---
 
@@ -319,7 +379,8 @@ All files of a repository have `source_type: "github"`.
  query
    |  embed (EMBEDDING_* endpoint)
    v
- Qdrant search: payload filter + score >= RETRIEVAL_SCORE_THRESHOLD (0.3), limit top_k * 2
+ Qdrant search: payload filter (always embedding_model = EMBEDDING_MODEL)
+   |            + score >= RETRIEVAL_SCORE_THRESHOLD (0.3), limit top_k * 2
    |
    v
  dedupe: same document and file, more than 50% line overlap -> keep the higher score
@@ -337,6 +398,10 @@ All files of a repository have `source_type: "github"`.
 We over-fetch so dedupe still leaves enough results. A chunk that does not fit the budget is skipped, not cut.
 `<source` tags inside chunk text are escaped, so a document cannot fake or close a block.
 
+Vectors from different models cannot be compared, so search only sees points made by the current
+`EMBEDDING_MODEL`. Change the model and old documents are hidden until you reindex them. Startup logs
+`embedding_model_changed` as a warning.
+
 Retrieval uses no chat model, so you can test it on its own. Code: `retrieval/`.
 
 ---
@@ -346,18 +411,41 @@ Retrieval uses no chat model, so you can test it on its own. Code: `retrieval/`.
 `POST /chat` with `{message, conversation_id?, repository_id?, document_id?, provider?, model?}`.
 
 ```
- ChatOrchestrator                                                        (agents/orchestrator.py)
+ Browser          Orchestrator                 PostgreSQL          Model / tools
+    |                  |                           |                     |
+    |-- POST /chat --->|                           |                     |
+    |                  |   PHASE 1: prepare (short sessions)             |
+    |                  | resolve provider, model, key -- unknown: 422    |
+    |                  | context window of that model                    |
+    |                  | MCP tool list ----------->|                     |
+    |                  | conversation exists? ---->|  unknown id: 404    |
+    |                  | history, message count -->|                     |
+    |                  |          (session closed) |                     |
+    |                  |                           |                     |
+    |                  |   PHASE 2: agent loop (no database session held)|
+    |                  | fit to budget, call model --------------------->|
+    |                  |<------------------------------- tool calls -----|
+    |                  | run tools --------------------------------------|
+    |                  | ... repeat ...                                  |
+    |                  |<------------------------------- answer ---------|
+    |                  |                           |                     |
+    |                  |   PHASE 3: save (one short transaction)         |
+    |                  | new chat: create it ----->|                     |
+    |                  | old chat: lock the row -->|  deleted: 404       |
+    |                  | messages + tool runs ---->|  commit             |
+    |<-- ChatResponse -|                           |                     |
+```
+
+A local model can take minutes, so no database connection is held while it thinks. Short sessions read
+the credential and the MCP tool list too. Code: `agents/orchestrator.py`.
+
+```
+ messages = [system prompt + scope note, ...history, user message]
    |
-   | 1. resolve provider + model      unknown or unavailable -> 422
-   | 2. load or create conversation   unknown id -> 404
-   | 3. history = last MEMORY_WINDOW_MESSAGES (10) messages
-   | 4. messages = [system prompt + scope note, ...history, user message]
-   | 5. build tools = 4 built-in + tools of enabled, connected MCP servers
    v
  AgentLoop                              up to AGENT_MAX_ITERATIONS (5)   (agents/agent_loop.py)
-   |
    |    +----------------------------------------------------------------------+
-   |    |  measure input tokens -> call the model with tools bound             |
+   |    |  fit to the token budget -> measure -> call the model                |
    |    |       |                                                              |
    |    |       +-- no tool calls? ---> strip <think> ---> answer (leave loop) |
    |    |       |                                                              |
@@ -368,26 +456,37 @@ Retrieval uses no chat model, so you can test it on its own. Code: `retrieval/`.
    |    |                 mcp_*     : open connection, call, close             |
    |    |              result goes back to the model as a ToolMessage          |
    |    +----------------------------------------------------------------------+
-   |    budget used up? one last call without tools: "answer from what you have"
+   |    iterations used up? one last call without tools: "answer from what you have"
    v
- ChatOrchestrator
-   | 6. context usage for the largest model call of the turn
-   | 7. sources = every chunk shown to the model, numbered in the order first seen
-   | 8. remove [n] markers that point to no source (code blocks left alone)
-   | 9. save user message, assistant message (+ meta), tool_executions; one commit
-   v
- ChatResponse {conversation_id, message_id, answer, sources, tool_executions, metadata}
+ context usage, number the sources, remove [n] markers that point to nothing
 ```
 
 The backend drives the loop, so iterations, timeouts and errors are bounded and visible. A failing tool
 does not fail the chat: the model gets the error text and carries on. A failing model call returns 502.
 
+### Token budget (`agents/budget.py`)
+
+Before **every** model call the input is trimmed to fit.
+
+```
+ budget = context window - COMPLETION_RESERVE_TOKENS (2048), but never less than half the window
+
+ too big?  1. drop the oldest history messages
+ still?    2. cut the largest tool results (marked "[truncated to fit the context window]")
+ never cut: system prompt, current question
+```
+
+If the window of a model is unknown, `CONTEXT_DEFAULT_TOKENS` (32768) is used. Trimming only changes
+what is sent. Saved chats stay whole.
+
 Things worth knowing:
 
-- **Nothing is saved until step 9.** If the turn fails, there is no half-written conversation.
+- **Nothing is saved until phase 3.** If the turn fails, there is no half-written conversation.
 - **Sources come from retrieval only**, never from model text. Summaries and MCP output are not citable.
-- **The scope note** asks the model to stay inside the chosen repository or document.
-  `search_documentation` also applies it as a filter.
+- **Citation cleanup** removes only citation-shaped markers. `items[0]` stays, and so does anything in
+  code (backtick or `~~~` fences, indented blocks, inline code). Old `[n]` markers are removed from
+  history before it is sent, so they cannot be reused.
+- **The request scope** (`repository_id`, `document_id`) is told to the model and also enforced in the tools.
 - **Assistant `meta`** holds `{sources, tool_executions, metadata}`, so a reload shows the same answer.
 - **`/no_think`** is added to the system prompt for Ollama unless `OLLAMA_THINK=true`.
 - **Titles** are the first 60 characters of the first question.
@@ -406,7 +505,19 @@ Things worth knowing:
 | `mcp_<server>_<tool>` | whatever the server declares | `<tool_output source="mcp:<server>">` text |
 
 Built-in tools validate arguments with pydantic and reject unknown fields. They only read indexed data:
-no code execution, no filesystem, no env vars.
+no code execution, no filesystem, no env vars. `source_type` is an enum in the tool schema (`pdf`,
+`markdown`, `text`, `code`, `github`).
+
+The request scope is enforced on the server, whatever the model asks:
+
+| Tool | With a scope set |
+|---|---|
+| `search_documentation` | scope is the filter; the model's `document_id` is ignored |
+| `search_repository` | scope replaces or adds to the model's filter |
+| `summarize_document` | any other document id is rejected |
+
+If filters the model chose itself find nothing, `search_documentation` searches once more without them
+(the scope stays) and says so in the result.
 
 `summarize_document` reads the document's chunks up to `CONTEXT_TOKEN_BUDGET`. Both chains
 (`agents/chains/`) ask for structured output and fall back to plain text for models that cannot do it.
@@ -479,10 +590,18 @@ agent. Details: [mcp.md](mcp.md).
  cache tools   clear tools, set last_error                                   v
                                                            connect -> tools/call -> close
                                                            truncate, wrap as <tool_output>
+                                                             |
+                                          cannot connect? mark server "error"
+                                          call works?     mark it "connected" again
 ```
 
 The tool list is cached so a chat turn costs no network traffic unless a tool is really used. Transports
 are `streamable_http` (default) and `sse`. There is no stdio; Engram never starts a local process.
+
+A server in `error` offers no tools until you refresh it (or change its URL, transport or headers). The
+same happens if its stored headers can no longer be decrypted. A tool that fails or is slow does not
+mark the server; only a lost connection does. Changing the URL to another origin (scheme, host or port)
+removes the stored headers, unless you send new ones, so a secret never goes to a new place.
 
 Safety: headers are encrypted and only their names come back from the API, output is treated as untrusted,
 calls time out after `MCP_TIMEOUT_SECONDS`, and error messages never include the URL. See
@@ -503,14 +622,14 @@ Each answer records how the model's context window was filled. The chat's Contex
  |<------------------------------------- used_tokens ------------------------------->|
 ```
 
-Measured on the **largest** model call of the turn, which is normally the last one. `completion` is the
+Measured on the **largest** model call of the turn, after trimming, so it shows what was really sent. `completion` is the
 final answer. All segments are `tiktoken` estimates, marked `estimated: true`.
 
 | Segment | Contains |
 |---|---|
-| `system` | system prompt, scope note, final-answer nudge |
+| `system` | system prompt, scope note, `/no_think`, final-answer nudge |
 | `tool_definitions` | JSON schemas of the bound tools, MCP ones included |
-| `history` | earlier messages inside the memory window |
+| `history` | earlier messages that were actually sent |
 | `user_message` | the current question |
 | `tool_calls` | the model's tool requests (name and arguments) |
 | `tool_results` | what the tools returned |
@@ -579,8 +698,8 @@ average latency). Older messages without this data are fine.
 Deleting a document or conversation cascades to its rows. The last two tables stand alone.
 
 - Primary keys are UUIDs, except `provider_credentials.provider`.
-- All tables have `created_at`. `documents`, `ingestion_jobs`, `conversations`, `provider_credentials`
-  and `mcp_servers` also have `updated_at`.
+- All tables except `document_chunks` have `created_at`. `documents`, `ingestion_jobs`, `conversations`,
+  `provider_credentials` and `mcp_servers` also have `updated_at`.
 - Enums are stored as strings (`db/models/enums.py`): `SourceType` (`pdf`, `markdown`, `text`, `code`,
   `github`), `DocumentStatus`, `JobStatus`, `JobStage`, `McpTransport`, `McpStatus`.
 - Migrations: `0001_initial`, `0002_provider_credentials`, `0003_mcp_servers`.
@@ -596,7 +715,7 @@ All routes are under `/api/v1` (`API_PREFIX`). Interactive docs: http://localhos
 | GET | `/health` | | `{status, database, qdrant, ollama}` (always 200) |
 | GET | `/models` | | `{default_provider, providers[]}` |
 | POST | `/documents` | multipart `file` | 202 `UploadResponse`, 200 if duplicate |
-| POST | `/documents/github` | `{url, branch?}` | 202 `UploadResponse`, 200 if duplicate |
+| POST | `/documents/github` | `{url, branch?}` | 202 `UploadResponse`, 200 if duplicate, 422 bad branch |
 | GET | `/documents` | `?source_type&status` | `DocumentOut[]` |
 | GET | `/documents/{document_id}` | | `DocumentOut` |
 | DELETE | `/documents/{document_id}` | | 204 |
@@ -658,12 +777,12 @@ progress: documents and jobs every 2 s (jobs drop to 15 s when idle), health eve
 ```
  +------------+--------------------------------------------------+-----------------+
  | left nav   |  page (main)                                     | MCP servers     |
- |            |  Chat page:                                      | sidebar         |
- |  Chat      |  +-------------+------------------+------------+ | (collapsible)   |
- |  Documents |  | conversation| messages         | Context    | |                 |
- |  Ingestion |  | list        |                  | panel      | | add, edit,      |
- |  Search    |  |             | model picker     | (collapsi- | | refresh, delete |
- |  Settings  |  |             | composer         |  ble)      | | toggle tools    |
+ |            |  Chat page:                                      | panel           |
+ |  Chat      |  +-------------+------------------+------------+ |                 |
+ |  Documents |  | conversation| messages         | Context    | | add, edit,      |
+ |  Ingestion |  | list        |                  | panel      | | refresh, delete |
+ |  Search    |  |             | model picker     |            | | toggle tools    |
+ |  Settings  |  |             | composer         |            | |                 |
  |------------|  +-------------+------------------+------------+ |                 |
  | footer:    |                                                  |                 |
  | MCP, theme,|                                                  |                 |
@@ -671,12 +790,34 @@ progress: documents and jobs every 2 s (jobs drop to 15 s when idle), health eve
  +------------+--------------------------------------------------+-----------------+
 ```
 
+The two right panels depend on the window width (`hooks/usePanel.ts`):
+
+```
+ width          panels
+ < 1400 px      slide-over sheets
+ 1400-1699 px   docked, one at a time (opening one closes the other)
+ >= 1700 px     both can be docked
+```
+
+Docked panels remember whether they were open (`localStorage`).
+
 - `components/layout/AppShell.tsx` holds the left sidebar, the page and a right slot. `App.tsx` puts
   `features/mcp/McpSidebar` in that slot, so MCP management is available on every page.
 - Open it with the MCP button in the left sidebar footer (`McpTrigger`, shows the number of connected
-  servers) or Ctrl/Cmd+Shift+M. It becomes a slide-over sheet below 1280 px. See [mcp.md](mcp.md).
-- The Context panel is remembered in `localStorage` and becomes a slide-over sheet below 1100 px.
+  servers) or Ctrl/Cmd+Shift+M. See [mcp.md](mcp.md).
 - On small screens the left sidebar opens from a top bar.
+
+### Behaviour worth knowing
+
+- **Pending messages** are read from React Query's mutation state (`hooks/useChat.ts`), so switching
+  threads does not lose a waiting question or its error. Drafts are kept per thread (`chat/drafts.ts`).
+- **Composer**: a counter appears from 3600 characters. Send is disabled above 4000; text is never cut.
+- **Errors**: an `ErrorBoundary` in `AppShell` catches page crashes. If a page chunk is missing (after a
+  new deploy) it reloads once.
+- **Deleting a chat** drops it from the cache and goes to `/`.
+- **MCP edit** warns when a new URL host will clear stored headers, and fills in the old header names.
+- **Jobs** at the retry limit show a disabled Retry button.
+- **Documents** with a partly indexed repository show a Truncated badge.
 
 ### Theming, routing, motion
 
@@ -687,7 +828,8 @@ progress: documents and jobs every 2 s (jobs drop to 15 s when idle), health eve
 - Each page is lazy-loaded (its own JS chunk), with `PageSkeleton` shown while it loads.
 - Motion is configured once in `main.tsx` and respects the reduced-motion setting.
 - The chosen provider and model are stored as `engram.model-selection`.
-- In answers, `[n]` becomes a button that opens the matching source card.
+- In answers, `[n]` becomes a button that opens the matching source card. A remark plugin does this on
+  plain text only, so code is never touched (`chat/citations.ts`).
 
 ---
 
@@ -699,9 +841,33 @@ progress: documents and jobs every 2 s (jobs drop to 15 s when idle), health eve
 | Tools | built-ins are read-only over indexed data; arguments validated; loop capped |
 | Secrets at rest | OpenRouter key and MCP headers are Fernet-encrypted, key = SHA-256 of `SECRET_KEY` |
 | Secrets on the way out | API returns a masked key and header names only |
-| Uploads | filename sanitized, extension allowlist, `MAX_UPLOAD_MB` |
+| Uploads | filename sanitized, extension allowlist, `MAX_UPLOAD_MB`, text and chunk caps |
 | GitHub | strict URL and branch patterns, size limits, archive read in memory, nothing executed |
 | Answers | Markdown images are not loaded in the UI, so an answer cannot leak data through an image URL |
+| Network | dev and prod ports are bound to `127.0.0.1` |
+| Logs | `httpx` and `mcp` loggers only log warnings, because URLs can carry tokens |
+
+Every request also passes these checks (`main.py`, `api/middleware.py`):
+
+```
+ request
+   |
+   v
+ Host in ALLOWED_HOSTS?  ------------------- no --> 400
+   |
+ POST / PUT / PATCH / DELETE with an Origin that is
+ not in CORS_ORIGINS and not our own host? - yes -> 403     (no Origin header: allowed)
+   |
+ body over 1 MB, or MAX_UPLOAD_MB + 1 MB
+ for multipart? (counted while streaming) -- yes -> 413
+   |
+   v
+ route
+```
+
+This stops another website in your browser from writing to your local Engram. It is not a login.
+NUL characters are stripped from text before it reaches the database. With `APP_ENV=prod`, a weak
+`SECRET_KEY` (short or a placeholder) stops startup; elsewhere it logs a warning.
 
 Read these before exposing Engram to anyone:
 
@@ -739,6 +905,7 @@ Backend settings live in `backend/app/core/config.py` and are read from `backend
 |---|---|---|
 | App | `APP_ENV`, `LOG_LEVEL`, `API_PREFIX` | `dev`, `INFO`, `/api/v1` |
 | | `CORS_ORIGINS` | `["http://localhost:5173","http://localhost:3000"]` |
+| | `ALLOWED_HOSTS` | `["localhost","127.0.0.1","backend","host.docker.internal"]` |
 | | `SECRET_KEY` | required |
 | Database | `DATABASE_URL` | required |
 | | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | used by the postgres container |
@@ -756,20 +923,23 @@ Backend settings live in `backend/app/core/config.py` and are read from `backend
 | Chunking | `CHUNK_SIZE_TOKENS`, `CHUNK_OVERLAP_TOKENS` | `800`, `120` |
 | Retrieval | `RETRIEVAL_TOP_K`, `RETRIEVAL_SCORE_THRESHOLD` | `5`, `0.3` |
 | | `CONTEXT_TOKEN_BUDGET` | `6000` |
+| Token budget | `CONTEXT_DEFAULT_TOKENS`, `COMPLETION_RESERVE_TOKENS` | `32768`, `2048` |
 | Agent | `AGENT_MAX_ITERATIONS`, `MEMORY_WINDOW_MESSAGES` | `5`, `10` |
 | MCP | `MCP_TIMEOUT_SECONDS`, `MCP_MAX_RESULT_CHARS` | `30`, `8000` |
 | Uploads | `UPLOAD_DIR`, `MAX_UPLOAD_MB` | `/data/uploads`, `20` |
 | | `ALLOWED_EXTENSIONS` | documents and common source files, see `config.py` |
+| | `MAX_EXTRACTED_CHARS`, `MAX_CHUNKS_PER_DOCUMENT` | `5000000`, `5000` |
 | Worker | `WORKER_POLL_INTERVAL_SECONDS` | `2.0` |
 | | `JOB_MAX_RETRIES`, `JOB_STALE_AFTER_SECONDS` | `3`, `600` |
 | GitHub | `GITHUB_TOKEN` | empty (optional, raises rate limits) |
 | | `GITHUB_MAX_FILES`, `GITHUB_MAX_FILE_KB` | `500`, `200` |
 
-`OLLAMA_CONTEXT_LENGTH` only tells the UI how big the window is. It does not change Ollama itself, so
-keep it in step with your Ollama setup.
+`OLLAMA_CONTEXT_LENGTH` is the window Engram budgets and reports for local models. `make ollama` also
+starts Ollama with it. If Ollama was already running, keep the two in step yourself.
 
-Frontend (`frontend/.env.development`, `.env.production`): `VITE_API_BASE_URL`, `VITE_APP_NAME`.
-These end up in the browser, so never put secrets there.
+Frontend: `frontend/.env` (shared, `VITE_APP_NAME`), `.env.development` and `.env.production`
+(`VITE_API_BASE_URL`). Personal overrides go in `.env.[mode].local`, which is gitignored. These values end
+up in the browser, so never put secrets there.
 
 ---
 
@@ -785,8 +955,24 @@ The evaluation runs labelled questions (`dataset.json`) against the sample docs 
 Recall@K and MRR. It fails below a floor (defaults: precision 0.2, recall 0.8, MRR 0.7). It needs the
 running stack and a real embedding model.
 
-Running without Docker: see `backend/Makefile` (`install`, `run`, `worker`, `migrate`) and
-`frontend/Makefile`.
+### Running without Docker
+
+Only Postgres and Qdrant stay in Docker. The API, worker and frontend run on your machine.
+
+```bash
+make setup                      # creates backend/.env
+# in backend/.env: comment out the "dev" section, uncomment the "local" section
+make -C backend install         # venv and dependencies (PYTHON=... to pick another Python)
+make -C backend infra           # start postgres and qdrant
+make -C backend migrate
+make -C backend run             # API on :8000
+make -C backend worker          # second terminal
+make -C frontend install
+make -C frontend dev            # third terminal, :5173
+```
+
+The `local` section points at `localhost` (Postgres on 5433). Switch back to the `dev` section before
+`make dev`. Ollama must be running too.
 
 ---
 
@@ -794,14 +980,19 @@ Running without Docker: see `backend/Makefile` (`install`, `run`, `worker`, `mig
 
 Limits today:
 
-- Single user, no authentication, no SSRF allowlist.
+- Single user, no authentication, no SSRF allowlist for MCP URLs.
 - No streaming; a local model can take a while to answer.
+- Token counts are `tiktoken` estimates, not the model's own tokenizer. The budget is built on them.
+- PDF page numbers are not stored; citations use line numbers in the extracted text.
+- An MCP server marked `error` stays off until you refresh it.
+- Changing `EMBEDDING_MODEL` means reindexing every document.
+- Re-uploading the same failed file twice at the same moment can queue two jobs.
+- A failed *reindex* keeps the old points plus any new batches it wrote, until the next successful run
+  prunes them.
 - Stale detection uses the last stage change. With several workers, a single stage longer than
   `JOB_STALE_AFTER_SECONDS` could be picked up twice.
 - `GET /documents` runs one job query per document.
-- The token counts in the context panel are estimates, not the model's own tokenizer.
-- PDF page numbers are not stored; citations use line numbers in the extracted text.
-- Only public-style `github.com` URLs; no other Git hosts.
+- Only `github.com` repositories; no other Git hosts.
 
 Possible next steps: hybrid keyword search, a reranker, streaming, auth and multi-tenancy, an MCP URL
 allowlist, OpenTelemetry export.

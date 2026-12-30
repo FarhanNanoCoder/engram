@@ -213,3 +213,6 @@ class IngestionPipeline:
                 document, status=DocumentStatus.FAILED.value, error_message=error
             )
             await session.commit()
+            if document.ingested_at is None:
+                # never indexed successfully, so any vectors written are a partial run
+                await self._store.delete_document(document.id)
