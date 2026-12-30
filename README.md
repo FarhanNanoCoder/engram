@@ -11,7 +11,7 @@ AI engineering knowledge assistant. Ingest docs, source files and public GitHub 
 ```bash
 make models       # pull local models into Ollama (qwen3:30b-a3b, qwen3-embedding:0.6b)
 make setup        # creates backend/.env (add OPENROUTER_API_KEY to enable OpenRouter)
-make dev          # starts Ollama on the host, then postgres, qdrant, api, worker, frontend
+make dev          # starts Ollama, runs the stack in the background, prints URLs
 make seed         # optional: index sample docs
 ```
 
@@ -27,7 +27,7 @@ Chat runs on local Ollama models by default; open-weight OpenRouter models are s
 
 | Root | |
 |---|---|
-| `make dev` / `make up` / `make down` | run stack (foreground / background) / stop |
+| `make dev` / `make stop` | start stack in background and print URLs / stop all services and unload local models |
 | `make logs`, `make ps` | inspect |
 | `make migrate`, `make seed`, `make eval` | migrations, sample data, retrieval evaluation |
 | `make test` | backend unit tests + frontend typecheck/lint |

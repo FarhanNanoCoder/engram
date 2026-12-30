@@ -4,7 +4,7 @@ PROD := $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml
 OLLAMA_CHAT_MODEL ?= qwen3:30b-a3b
 OLLAMA_EMBED_MODEL ?= qwen3-embedding:0.6b
 
-.PHONY: help setup models ollama dev up down logs ps restart migrate seed eval test shell prod prod-down clean
+.PHONY: help setup models ollama dev stop logs ps restart migrate seed eval test shell prod prod-down clean
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -20,14 +20,20 @@ models: ## Pull the default local Ollama models
 ollama: ## Start Ollama on the host if it is not running
 	@pgrep -x ollama >/dev/null || (nohup ollama serve >/tmp/ollama.log 2>&1 &) && echo "ollama running"
 
-dev: setup ollama ## Build and run the full stack in the foreground
-	$(COMPOSE) up --build
+dev: setup ollama ## Build and start the stack in the background, then print URLs
+	@echo "Starting Engram..."
+	@$(COMPOSE) --progress quiet up --build -d --wait || { echo "Startup failed - run 'make logs'"; exit 1; }
+	@echo ""
+	@echo "  Frontend   http://localhost:5173"
+	@echo "  API docs   http://localhost:8000/docs"
+	@echo "  Qdrant     http://localhost:6333/dashboard"
+	@echo ""
+	@echo "  make logs  follow logs   |   make stop  stop everything"
 
-up: setup ollama ## Run the full stack in the background
-	$(COMPOSE) up --build -d
-
-down: ## Stop the stack
-	$(COMPOSE) down
+stop: ## Stop all services and unload local models from memory
+	@$(COMPOSE) --progress quiet down
+	@-ollama stop $(OLLAMA_CHAT_MODEL) 2>/dev/null; ollama stop $(OLLAMA_EMBED_MODEL) 2>/dev/null; true
+	@echo "Engram stopped"
 
 logs: ## Tail logs
 	$(COMPOSE) logs -f
