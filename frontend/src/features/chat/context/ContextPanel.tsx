@@ -6,7 +6,7 @@ import { PanelSection } from './PanelSection';
 import { ThreadTotals } from './ThreadTotals';
 
 interface Props {
-  messages: MessageOut[];
+  messages: Pick<MessageOut, 'role' | 'meta'>[];
   contextLength: number | null;
 }
 

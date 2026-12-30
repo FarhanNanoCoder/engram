@@ -1,56 +1,66 @@
 import { useEffect, useRef } from 'react';
 import type { MessageOut } from '@/types/api';
 import { MessageBubble } from './MessageBubble';
-import { ThinkingIndicator } from './ThinkingIndicator';
 
 interface Props {
   messages: MessageOut[];
-  pendingMessage: string | null;
-  thinking: boolean;
-  pendingModel?: string;
+  /** Set while the last message is still streaming. */
+  waiting?: string;
 }
 
-export function MessageList({ messages, pendingMessage, thinking, pendingModel }: Props) {
+export function MessageList({ messages, waiting }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
-  const previous = useRef({ count: 0, thinking: false });
-  const shown: Pick<MessageOut, 'role' | 'content' | 'meta'>[] = pendingMessage
-    ? [...messages, { role: 'user', content: pendingMessage, meta: null }]
-    : messages;
-
-  useEffect(() => {
-    const scroller = listRef.current?.parentElement;
-    if (!scroller) return;
-    const track = () => {
-      stuck.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
-    };
-    scroller.addEventListener('scroll', track, { passive: true });
-    return () => scroller.removeEventListener('scroll', track);
-  }, []);
+  const count = useRef(0);
+  const streaming = waiting !== undefined;
 
   useEffect(() => {
     const list = listRef.current;
-    const { count, thinking: wasThinking } = previous.current;
-    previous.current = { count: messages.length, thinking };
-    if (!list) return;
-    if (thinking && !wasThinking) {
-      list.lastElementChild?.scrollIntoView({ block: 'end' });
-    } else if (messages.length > count) {
-      // Opening a longer thread lands at the bottom; a fresh answer is read from its start.
-      if (count === 0 && messages.length > 2) list.lastElementChild?.scrollIntoView({ block: 'end' });
-      else if (stuck.current) list.querySelectorAll(':scope > article')[messages.length - 1]?.scrollIntoView({ block: 'start' });
-    }
-  }, [messages.length, thinking]);
+    const scroller = list?.parentElement;
+    if (!list || !scroller) return;
+    const track = () => {
+      stuck.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+    };
+    // Follows the growing answer unless the reader has scrolled away.
+    const follow = new ResizeObserver(() => {
+      if (stuck.current && list.dataset.streaming === 'true') scroller.scrollTop = scroller.scrollHeight;
+    });
+    scroller.addEventListener('scroll', track, { passive: true });
+    follow.observe(list);
+    return () => {
+      scroller.removeEventListener('scroll', track);
+      follow.disconnect();
+    };
+  }, []);
+
+  // Opening a longer thread, or sending a message, lands at the bottom.
+  useEffect(() => {
+    const before = count.current;
+    count.current = messages.length;
+    if (!(before === 0 && messages.length > 2) && !streaming) return;
+    stuck.current = true;
+    listRef.current?.lastElementChild?.scrollIntoView({ block: 'end' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages.length === 0, streaming]);
 
   return (
-    <div ref={listRef} className="mx-auto flex w-full max-w-3xl flex-col gap-4" role="log" aria-live="polite" aria-relevant="additions">
-      {/* Messages are append-only; index keys keep the pending bubble from re-animating once saved. */}
-      {shown.map((message, position) => (
-        <MessageBubble key={position} message={message} />
+    <div
+      ref={listRef}
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4"
+      role="log"
+      aria-live="polite"
+      aria-relevant="additions"
+      aria-busy={streaming}
+      data-streaming={streaming}
+    >
+      {/* Messages are append-only; index keys keep the streamed bubble mounted once saved. */}
+      {messages.map((message, position) => (
+        <MessageBubble
+          key={position}
+          message={message}
+          waiting={position === messages.length - 1 ? waiting : undefined}
+        />
       ))}
-      {thinking && (
-        <ThinkingIndicator label={pendingModel ? `Thinking with ${pendingModel}…` : 'Engram is thinking'} />
-      )}
     </div>
   );
 }

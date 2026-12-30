@@ -17,7 +17,7 @@ function detailMessage(body: unknown, fallback: string): string {
   return fallback;
 }
 
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${BASE_URL}${path}`, init);
@@ -28,6 +28,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     const body: unknown = await response.json().catch(() => null);
     throw new ApiError(response.status, detailMessage(body, `Request failed (${response.status})`));
   }
+  return response;
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(path, init);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }

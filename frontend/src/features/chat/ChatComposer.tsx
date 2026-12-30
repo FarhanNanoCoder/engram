@@ -1,5 +1,5 @@
-import { ArrowUp } from 'lucide-react';
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowUp, Square } from 'lucide-react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { OptionSelect } from '@/components/OptionSelect';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -13,10 +13,12 @@ const COUNTER_FROM = 3600;
 interface Props {
   draftKey: string;
   disabled: boolean;
+  streaming: boolean;
+  onStop: () => void;
   onSend: (message: string, repositoryId?: string) => void;
 }
 
-export function ChatComposer({ draftKey, disabled, onSend }: Props) {
+export function ChatComposer({ draftKey, disabled, streaming, onStop, onSend }: Props) {
   const [message, setDraft] = useState(() => drafts.get(draftKey) ?? '');
   const [repositoryId, setRepositoryId] = useState('');
   const { data: documents = [] } = useDocuments();
@@ -24,6 +26,16 @@ export function ChatComposer({ draftKey, disabled, onSend }: Props) {
 
   const length = message.trim().length;
   const tooLong = length > MAX_LENGTH;
+
+  useEffect(() => {
+    if (!streaming) return;
+    const stopOnEscape = (event: globalThis.KeyboardEvent) => {
+      // Dialogs, menus and sheets claim their own Escape first.
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) onStop();
+    };
+    window.addEventListener('keydown', stopOnEscape);
+    return () => window.removeEventListener('keydown', stopOnEscape);
+  }, [streaming, onStop]);
 
   function setMessage(next: string) {
     drafts.set(draftKey, next);
@@ -33,7 +45,7 @@ export function ChatComposer({ draftKey, disabled, onSend }: Props) {
   function submit(event?: FormEvent) {
     event?.preventDefault();
     const text = message.trim();
-    if (!text || disabled || tooLong) return;
+    if (!text || disabled || streaming || tooLong) return;
     onSend(text, repositoryId || undefined);
     setMessage('');
   }
@@ -69,9 +81,16 @@ export function ChatComposer({ draftKey, disabled, onSend }: Props) {
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <Button type="submit" size="icon" aria-label="Send" disabled={disabled || !length || tooLong}>
-          <ArrowUp />
-        </Button>
+        {streaming ? (
+          // Distinct keys: reusing the node would turn a click on Stop into a form submit.
+          <Button key="stop" type="button" size="icon" aria-label="Stop" title="Stop (Esc)" onClick={onStop}>
+            <Square className="fill-current" />
+          </Button>
+        ) : (
+          <Button key="send" type="submit" size="icon" aria-label="Send" disabled={disabled || !length || tooLong}>
+            <ArrowUp />
+          </Button>
+        )}
       </div>
       {length >= COUNTER_FROM && (
         <p className={cn('text-muted-foreground text-right text-xs tabular-nums', tooLong && 'text-destructive')} role="status">

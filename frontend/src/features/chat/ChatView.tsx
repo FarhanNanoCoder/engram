@@ -7,20 +7,27 @@ import { useChat } from '@/hooks/useChat';
 import { useConversation } from '@/hooks/useConversation';
 import { useModelSelection } from '@/hooks/useModelSelection';
 import { usePanel } from '@/hooks/usePanel';
+import { ApiError } from '@/api/client';
 import type { ChatRequest } from '@/types/api';
 import { ChatComposer } from './ChatComposer';
 import { ContextSidebar } from './context/ContextSidebar';
 import { ContextToggle } from './context/ContextToggle';
 import { MessageList } from './MessageList';
 import { ModelPicker } from './ModelPicker';
+import { turnMessages } from './stream/turnReducer';
 
 export function ChatView({ conversationId }: { conversationId?: string }) {
   const conversation = useConversation(conversationId);
   const chat = useChat(conversationId);
   const models = useModelSelection();
   const panel = usePanel('context');
-  const messages = conversation.data?.messages ?? [];
-  const pendingMessage = chat.request?.message ?? null;
+  const saved = conversation.data?.messages ?? [];
+  const { turn, isStreaming } = chat;
+  const messages = turn ? [...saved.slice(0, turn.baseCount), ...turnMessages(turn)] : saved;
+  // A bubble with nothing to show yet would be an empty box after a failed request.
+  if (turn?.status === 'error' && !turn.answer && !turn.trace.length) messages.pop();
+  const waiting = turn && isStreaming ? (turn.request.model ? `Thinking with ${turn.request.model}…` : 'Engram is thinking') : undefined;
+  const failure = turn?.error ? new ApiError(turn.error.status, turn.error.detail) : null;
 
   function send(payload: ChatRequest) {
     chat.send({ ...payload, ...models.selection });
@@ -35,32 +42,27 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex-1 overflow-y-auto p-4">
-            {conversation.isLoading && (
+            {conversation.isLoading && !turn && (
               <div className="mx-auto flex max-w-3xl flex-col gap-4" role="status" aria-label="Loading conversation">
                 <Skeleton className="h-10 w-1/2 self-end" />
                 <Skeleton className="h-40" />
               </div>
             )}
-            <ErrorBanner error={conversation.error} />
-            {!conversationId && !pendingMessage && (
+            <ErrorBanner error={turn ? null : conversation.error} />
+            {!conversationId && !turn && (
               <EmptyState title="Ask Engram" icon={Sparkles}>
                 Answers are grounded in your indexed documents and repositories, with citations.
               </EmptyState>
             )}
-            <MessageList
-              messages={messages}
-              pendingMessage={pendingMessage}
-              thinking={chat.isPending}
-              pendingModel={chat.request?.model}
-            />
+            <MessageList messages={messages} waiting={waiting} />
           </div>
           <div className="flex flex-col gap-2 px-4 pt-2 pb-4">
-            <ErrorBanner error={chat.error}>
+            <ErrorBanner error={failure}>
               <Button
                 variant="outline"
                 size="sm"
                 disabled={models.blocked}
-                onClick={() => chat.request && send(chat.request)}
+                onClick={() => turn && send({ ...turn.request, conversation_id: turn.conversationId })}
               >
                 Retry
               </Button>
@@ -68,7 +70,9 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
             <ModelPicker {...models} />
             <ChatComposer
               draftKey={conversationId ?? 'new'}
-              disabled={chat.isPending || models.blocked}
+              disabled={models.blocked}
+              streaming={isStreaming}
+              onStop={chat.stop}
               onSend={(message, repository_id) => send({ conversation_id: conversationId, message, repository_id })}
             />
           </div>
@@ -77,7 +81,8 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
           id="context-panel"
           open={panel.open}
           onClose={panel.close}
-          messages={messages}
+          // The answer still streaming has no usage yet; keep showing the last finished turn.
+          messages={messages.filter((message) => message.role === 'user' || !isStreaming || message.id !== 'pending-assistant')}
           contextLength={
             models.current?.provider.models.find((model) => model.id === models.current?.model)?.context_length ??
             null

@@ -2,7 +2,7 @@ import { formatDuration } from '@/lib/format';
 import type { MessageOut } from '@/types/api';
 import { formatTokens, threadTotals } from './contextStats';
 
-export function ThreadTotals({ messages }: { messages: MessageOut[] }) {
+export function ThreadTotals({ messages }: { messages: Pick<MessageOut, 'role' | 'meta'>[] }) {
   const totals = threadTotals(messages);
   const tools = Object.entries(totals.toolCalls);
 

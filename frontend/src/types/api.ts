@@ -132,6 +132,40 @@ export interface ToolExecutionInfo {
   error: string | null;
 }
 
+// duration_ms is null (and startedAt set, client only) while the item is still running.
+export type TraceItem =
+  | { type: 'thinking'; step: number; text: string; duration_ms: number | null; startedAt?: number }
+  | {
+      type: 'tool';
+      id: string;
+      tool: string;
+      status: 'running' | 'completed' | 'failed';
+      duration_ms: number | null;
+      startedAt?: number;
+      input: Record<string, unknown>;
+      error: string | null;
+      summary: string | null;
+    };
+
+export type StreamEvent =
+  | { type: 'start'; conversation_id: string; provider: ProviderId; model: string; created: boolean }
+  | { type: 'thinking'; step: number; delta: string }
+  | { type: 'tool_start'; id: string; tool: string; input: Record<string, unknown>; step: number }
+  | {
+      type: 'tool_end';
+      id: string;
+      tool: string;
+      status: 'completed' | 'failed';
+      duration_ms: number;
+      error: string | null;
+      summary: string | null;
+      retrieved_chunks: number;
+    }
+  | { type: 'answer'; delta: string }
+  | { type: 'answer_reset' }
+  | { type: 'done'; response: ChatResponse }
+  | { type: 'error'; detail: string; status: number };
+
 export interface ContextBreakdown {
   system: number;
   tool_definitions?: number;
@@ -174,6 +208,8 @@ export interface ChatResponse {
   sources: Source[];
   tool_executions: ToolExecutionInfo[];
   metadata: ChatMetadata;
+  trace: TraceItem[];
+  stopped: boolean;
 }
 
 export interface ConversationOut {
@@ -187,6 +223,8 @@ export interface AssistantMeta {
   sources?: Source[];
   tool_executions?: ToolExecutionInfo[];
   metadata?: ChatMetadata;
+  trace?: TraceItem[];
+  stopped?: boolean;
 }
 
 export interface MessageOut {

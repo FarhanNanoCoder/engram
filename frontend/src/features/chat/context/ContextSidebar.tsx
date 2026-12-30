@@ -9,7 +9,7 @@ interface Props {
   id: string;
   open: boolean;
   onClose: () => void;
-  messages: MessageOut[];
+  messages: Pick<MessageOut, 'role' | 'meta'>[];
   contextLength: number | null;
 }
 
