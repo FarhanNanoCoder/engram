@@ -1,0 +1,165 @@
+export type SourceType = 'pdf' | 'markdown' | 'text' | 'code' | 'github';
+export type DocumentStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+export type JobStatus = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+export type JobStage = 'validating' | 'extracting' | 'chunking' | 'embedding' | 'indexing' | 'finalizing';
+export type ChunkType = 'section' | 'function' | 'class' | 'code' | 'text';
+
+export interface Health {
+  status: string;
+  database: string | boolean;
+  qdrant: string | boolean;
+}
+
+export interface JobOut {
+  id: string;
+  document_id: string;
+  status: JobStatus;
+  stage: JobStage | null;
+  retry_count: number;
+  max_retries: number;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface DocumentOut {
+  id: string;
+  name: string;
+  source_type: SourceType;
+  source_ref: string;
+  content_hash: string;
+  status: DocumentStatus;
+  chunk_count: number;
+  error_message: string | null;
+  meta: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  ingested_at: string | null;
+  latest_job: JobOut | null;
+}
+
+export interface UploadResponse {
+  document: DocumentOut;
+  job: JobOut | null;
+  duplicate: boolean;
+}
+
+export interface GithubRequest {
+  url: string;
+  branch: string | null;
+}
+
+export interface SearchRequest {
+  query: string;
+  top_k?: number;
+  score_threshold?: number;
+  document_id?: string;
+  repository_id?: string;
+  source_type?: SourceType;
+  chunk_type?: ChunkType;
+}
+
+export interface SearchResult {
+  chunk_id: string;
+  document_id: string;
+  document_name: string;
+  source_type: SourceType;
+  file_path: string;
+  start_line: number;
+  end_line: number;
+  chunk_type: ChunkType;
+  content: string;
+  score: number;
+}
+
+export interface SearchResponse {
+  results: SearchResult[];
+  count: number;
+  latency_ms: number;
+}
+
+export interface ChatRequest {
+  conversation_id?: string;
+  message: string;
+  repository_id?: string;
+  document_id?: string;
+}
+
+export interface Source {
+  index: number;
+  document_id: string;
+  document: string;
+  location: string;
+  start_line: number;
+  end_line: number;
+  relevance_score: number;
+  snippet: string;
+}
+
+export interface ToolExecutionInfo {
+  tool: string;
+  status: string;
+  duration_ms: number;
+  input: Record<string, unknown>;
+  error: string | null;
+}
+
+export interface ChatMetadata {
+  model: string;
+  retrieval_count: number;
+  tool_calls: string[];
+  latency_ms: number;
+  llm_latency_ms: number;
+  retrieval_latency_ms: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  iterations: number;
+}
+
+export interface ChatResponse {
+  conversation_id: string;
+  message_id: string;
+  answer: string;
+  sources: Source[];
+  tool_executions: ToolExecutionInfo[];
+  metadata: ChatMetadata;
+}
+
+export interface ConversationOut {
+  id: string;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssistantMeta {
+  sources?: Source[];
+  tool_executions?: ToolExecutionInfo[];
+  metadata?: ChatMetadata;
+}
+
+export interface MessageOut {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  meta: AssistantMeta | null;
+  created_at: string;
+}
+
+export interface ToolExecutionOut {
+  id: string;
+  message_id: string | null;
+  tool_name: string;
+  input: Record<string, unknown>;
+  output_summary: string | null;
+  status: string;
+  error: string | null;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface ConversationDetail extends ConversationOut {
+  messages: MessageOut[];
+  tool_executions: ToolExecutionOut[];
+}

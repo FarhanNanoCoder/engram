@@ -1,0 +1,7 @@
+export const queryKeys = {
+  documents: ['documents'] as const,
+  jobs: ['jobs'] as const,
+  conversations: ['conversations'] as const,
+  conversation: (id: string) => ['conversation', id] as const,
+  health: ['health'] as const,
+};
