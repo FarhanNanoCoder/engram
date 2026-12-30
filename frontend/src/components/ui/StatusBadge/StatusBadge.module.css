@@ -1,0 +1,25 @@
+.badge {
+  display: inline-block;
+  padding: 1px var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.success {
+  color: var(--success);
+}
+
+.warning {
+  color: var(--warning);
+}
+
+.active {
+  color: var(--accent);
+}
+
+.danger {
+  color: var(--danger);
+}
