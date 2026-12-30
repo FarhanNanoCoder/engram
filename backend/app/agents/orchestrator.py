@@ -1,0 +1,156 @@
+from functools import lru_cache
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.agent_loop import AgentLoop, AgentResult
+from app.agents.llm import create_llm
+from app.agents.memory import load_history
+from app.agents.prompts import SCOPE_NOTE, SYSTEM_PROMPT
+from app.agents.tools.base import ToolContext
+from app.agents.tools.factory import build_registry
+from app.core.config import settings
+from app.core.exceptions import NotFoundError
+from app.core.logging import get_logger
+from app.core.observability import timer
+from app.db.models import Conversation
+from app.db.repositories import (
+    ConversationRepository,
+    MessageRepository,
+    ToolExecutionRepository,
+)
+from app.retrieval.context import location_of
+from app.retrieval.service import get_retrieval_service
+from app.retrieval.vector_store import get_vector_store
+from app.schemas.chat import ChatMetadata, ChatRequest, ChatResponse, Source
+
+log = get_logger(__name__)
+TITLE_LENGTH = 60
+SNIPPET_LENGTH = 300
+
+
+def _system_prompt(request: ChatRequest) -> str:
+    scope = [
+        f"{label} {value}"
+        for label, value in (
+            ("repository_id", request.repository_id),
+            ("document_id", request.document_id),
+        )
+        if value
+    ]
+    if not scope:
+        return SYSTEM_PROMPT
+    return f"{SYSTEM_PROMPT}\n{SCOPE_NOTE.format(scope=' and '.join(scope))}"
+
+
+def _sources(ctx: ToolContext) -> list[Source]:
+    return [
+        Source(
+            index=index,
+            document_id=r.document_id,
+            document=r.document_name,
+            location=location_of(r),
+            start_line=r.start_line,
+            end_line=r.end_line,
+            relevance_score=r.score,
+            snippet=r.content[:SNIPPET_LENGTH],
+        )
+        for index, r in enumerate(ctx.sources.values(), start=1)
+    ]
+
+
+class ChatOrchestrator:
+    def __init__(self, loop: AgentLoop) -> None:
+        self._loop = loop
+
+    async def chat(
+        self, session: AsyncSession, request: ChatRequest, user_id: str | None = None
+    ) -> ChatResponse:
+        with timer() as total:
+            conversation = await self._conversation(session, request, user_id)
+            messages = [
+                SystemMessage(_system_prompt(request)),
+                *await load_history(session, conversation.id),
+                HumanMessage(request.message),
+            ]
+            ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
+            result = await self._loop.run(messages, ctx)
+        return await self._persist(session, conversation, request, ctx, result, total.ms)
+
+    async def _conversation(
+        self, session: AsyncSession, request: ChatRequest, user_id: str | None
+    ) -> Conversation:
+        conversations = ConversationRepository(session)
+        if request.conversation_id is None:
+            return await conversations.create(title=request.message[:TITLE_LENGTH], user_id=user_id)
+        conversation = await conversations.get(request.conversation_id)
+        if conversation is None:
+            raise NotFoundError("Conversation not found")
+        return conversation
+
+    async def _persist(
+        self,
+        session: AsyncSession,
+        conversation: Conversation,
+        request: ChatRequest,
+        ctx: ToolContext,
+        result: AgentResult,
+        latency_ms: float,
+    ) -> ChatResponse:
+        sources = _sources(ctx)
+        executions = [run.info for run in result.tool_runs]
+        metadata = ChatMetadata(
+            model=settings.llm_model,
+            retrieval_count=len(sources),
+            tool_calls=[e.tool for e in executions],
+            latency_ms=round(latency_ms),
+            llm_latency_ms=round(result.llm_ms),
+            retrieval_latency_ms=round(ctx.retrieval_ms),
+            prompt_tokens=ctx.usage.prompt_tokens,
+            completion_tokens=ctx.usage.completion_tokens,
+            iterations=result.iterations,
+        )
+        messages = MessageRepository(session)
+        await messages.add(conversation.id, "user", request.message)
+        reply = await messages.add(
+            conversation.id,
+            "assistant",
+            result.answer,
+            meta={
+                "sources": [s.model_dump(mode="json") for s in sources],
+                "tool_executions": [e.model_dump(mode="json") for e in executions],
+                "metadata": metadata.model_dump(mode="json"),
+            },
+        )
+        for run in result.tool_runs:
+            await ToolExecutionRepository(session).add(
+                conversation.id,
+                run.info.tool,
+                run.info.input,
+                run.info.status,
+                run.info.duration_ms,
+                output_summary=run.summary,
+                error=run.info.error,
+                message_id=reply.id,
+            )
+        await ConversationRepository(session).touch(
+            conversation, title=None if conversation.title else request.message[:TITLE_LENGTH]
+        )
+        response = ChatResponse(
+            conversation_id=conversation.id,
+            message_id=reply.id,
+            answer=result.answer,
+            sources=sources,
+            tool_executions=executions,
+            metadata=metadata,
+        )
+        await session.commit()
+        log.info("chat_completed", extra=metadata.model_dump(exclude={"model"}))
+        return response
+
+
+@lru_cache
+def get_chat_orchestrator() -> ChatOrchestrator:
+    llm = create_llm()
+    registry = build_registry(llm, get_retrieval_service(), get_vector_store())
+    return ChatOrchestrator(AgentLoop(llm, registry))

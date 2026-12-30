@@ -1,0 +1,21 @@
+from uuid import UUID
+
+from app.agents.chains.summary_chain import SummaryChain
+from app.agents.tools.base import ToolArgs, ToolContext, ToolOutcome, ToolSpec
+
+
+class DocumentSummaryArgs(ToolArgs):
+    document_id: UUID
+
+
+def document_summary_tool(chain: SummaryChain) -> ToolSpec:
+    async def execute(args: DocumentSummaryArgs, ctx: ToolContext) -> ToolOutcome:
+        name, result = await chain.run(args.document_id, ctx.usage)
+        return ToolOutcome(result.model_dump_json(), summary=f"summarized {name}")
+
+    return ToolSpec(
+        "summarize_document",
+        "Summarize an indexed document: summary, key concepts and key decisions.",
+        DocumentSummaryArgs,
+        execute,
+    )
