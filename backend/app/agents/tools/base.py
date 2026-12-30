@@ -26,6 +26,11 @@ class ToolContext:
     # every source shown to the model, in citation order
     sources: dict[UUID, SearchResult] = field(default_factory=dict)
 
+    @property
+    def scope(self) -> dict[str, UUID]:
+        ids = {"repository_id": self.repository_id, "document_id": self.document_id}
+        return {key: value for key, value in ids.items() if value}
+
     def index_of(self, result: SearchResult) -> int:
         self.sources.setdefault(result.chunk_id, result)
         return list(self.sources).index(result.chunk_id) + 1
@@ -62,6 +67,8 @@ class ToolSpec:
 async def run_search(
     retrieval: RetrievalService, query: str, filters: SearchFilters, ctx: ToolContext
 ) -> ToolOutcome:
+    # the request scope always beats whatever the model asked for
+    filters = filters.model_copy(update=ctx.scope)
     with timer() as elapsed:
         results = await retrieval.search(query, filters=filters)
     ctx.retrieval_ms += elapsed.ms

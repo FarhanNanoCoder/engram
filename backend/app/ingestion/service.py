@@ -98,7 +98,13 @@ class IngestionService:
     ) -> Registration:
         documents, jobs = DocumentRepository(session), IngestionJobRepository(session)
         if existing := await documents.get_by_hash(fields["content_hash"]):
-            return existing, await jobs.latest_for_document(existing.id), True
+            if existing.status != DocumentStatus.FAILED:
+                return existing, await jobs.latest_for_document(existing.id), True
+            if content is not None:
+                await asyncio.to_thread(_write_file, Path(existing.file_path), content)
+            job = await self.reindex(session, existing.id)
+            await session.refresh(existing)
+            return existing, job, False
         try:
             document = await documents.create(status=DocumentStatus.PENDING.value, **fields)
             job = await jobs.create(document.id, settings.job_max_retries)

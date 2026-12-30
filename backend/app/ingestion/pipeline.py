@@ -17,7 +17,7 @@ from app.ingestion.chunkers.base import Chunk
 from app.ingestion.chunkers.registry import chunk_document
 from app.ingestion.embedding import Embedder, get_embedder
 from app.ingestion.parsers.base import ParsedDocument
-from app.ingestion.parsers.registry import parse
+from app.ingestion.parsers.registry import parse, source_type_for
 from app.ingestion.parsers.text import parse_text
 from app.ingestion.sources import fetch_repository
 from app.retrieval.vector_store import VectorPoint, VectorStore, get_vector_store
@@ -59,6 +59,7 @@ def _point(document: Document, chunk: Chunk, vector: list[float]) -> VectorPoint
             "repository_id": str(document.id) if is_repo else None,
             "document_name": document.name,
             "source_type": document.source_type,
+            "content_kind": source_type_for(chunk.file_path).value,
             "file_path": chunk.file_path,
             "chunk_type": chunk.chunk_type,
             "content": chunk.content,

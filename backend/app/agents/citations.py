@@ -1,8 +1,9 @@
 import re
 
 _CODE = re.compile(r"(```.*?```|`[^`\n]*`)", re.DOTALL)
-# " [1]" or " [1, 2]", but not a markdown link label
-_MARKER = re.compile(r"[ \t]*\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
+# "[1]", "[1, 2]" or a run like "[1][2]"; not an index such as items[0], not a markdown link label
+_MARKERS = re.compile(r"([ \t]*)(?<![\w\])])((?:\[\d+(?:\s*,\s*\d+)*\](?!\())+)")
+_MARKER = re.compile(r"\[([^\]]+)\]")
 
 
 def strip_dangling_citations(answer: str, source_count: int) -> str:
@@ -11,10 +12,13 @@ def strip_dangling_citations(answer: str, source_count: int) -> str:
         known = [n for n in numbers if 1 <= n <= source_count]
         if known == numbers:
             return match[0]
-        prefix = match[0][: match[0].index("[")]
-        return f"{prefix}[{', '.join(map(str, known))}]" if known else ""
+        return f"[{', '.join(map(str, known))}]" if known else ""
+
+    def keep_run(match: re.Match) -> str:
+        markers = _MARKER.sub(keep_known, match[2])
+        return match[1] + markers if markers else ""
 
     # odd parts are code, where [0] is an index rather than a citation
     parts = _CODE.split(answer)
-    parts[::2] = [_MARKER.sub(keep_known, part) for part in parts[::2]]
+    parts[::2] = [_MARKERS.sub(keep_run, part) for part in parts[::2]]
     return "".join(parts)

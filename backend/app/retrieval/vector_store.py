@@ -11,9 +11,10 @@ from qdrant_client.http.exceptions import ApiException
 from app.core.config import settings
 from app.core.exceptions import UpstreamError
 from app.core.logging import get_logger
+from app.db.models.enums import SourceType
 
 log = get_logger(__name__)
-INDEXED_FIELDS = ("document_id", "repository_id", "source_type", "chunk_type")
+INDEXED_FIELDS = ("document_id", "repository_id", "source_type", "content_kind", "chunk_type")
 BATCH_SIZE = 128
 
 
@@ -58,11 +59,19 @@ def _upstream_errors() -> Iterator[None]:
         raise UpstreamError("Vector store request failed") from exc
 
 
+def _match(key: str, value: str) -> models.FieldCondition:
+    return models.FieldCondition(key=key, match=models.MatchValue(value=value))
+
+
+def _condition(key: str, value: str) -> models.FieldCondition | models.Filter:
+    # repository chunks have source_type "github"; content_kind says which of them are code
+    if key == "source_type" and value == SourceType.CODE:
+        return models.Filter(should=[_match(key, value), _match("content_kind", value)])
+    return _match(key, value)
+
+
 def _filter(filters: dict[str, str] | None) -> models.Filter | None:
-    conditions = [
-        models.FieldCondition(key=key, match=models.MatchValue(value=value))
-        for key, value in (filters or {}).items()
-    ]
+    conditions = [_condition(key, value) for key, value in (filters or {}).items()]
     return models.Filter(must=conditions) if conditions else None
 
 

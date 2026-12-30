@@ -7,6 +7,14 @@ from app.core.config import settings
 from app.core.exceptions import UpstreamError, ValidationError
 
 
+async def test_context_window_is_unknown_when_the_catalog_fails(monkeypatch):
+    async def fail():
+        raise UpstreamError("Could not load the OpenRouter model list")
+
+    monkeypatch.setattr(catalog, "list_openrouter_models", fail)
+    assert await catalog.context_window("openrouter", "qwen/x") is None
+
+
 def entry(model_id, name, tools=True, price="0.1"):
     return {
         "id": model_id,

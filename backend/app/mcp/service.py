@@ -8,6 +8,7 @@ from app.core.exceptions import ConflictError, NotFoundError, UpstreamError
 from app.core.logging import get_logger
 from app.db.models import McpServer, McpStatus
 from app.db.repositories import McpServerRepository
+from app.db.session import SessionLocal
 from app.mcp.client import McpTarget, list_tools
 from app.mcp.headers import seal, unseal
 from app.mcp.naming import exposed_names
@@ -19,6 +20,32 @@ DUPLICATE = "A server with this name already exists"
 
 def target_of(server: McpServer) -> McpTarget:
     return McpTarget(server.url, server.transport, unseal(server.headers_encrypted))
+
+
+def flag_unreadable(server: McpServer) -> bool:
+    try:
+        unseal(server.headers_encrypted)
+    except UpstreamError as exc:
+        if server.last_error != exc.message:
+            server.status, server.last_error = McpStatus.ERROR, exc.message
+            server.last_checked_at = datetime.now(UTC)
+            log.warning("mcp_headers_unreadable", extra={"server": server.name})
+        return True
+    return False
+
+
+async def record_call(server_id: UUID, error: str | None) -> None:
+    """Keep the stored status in step with a tool call, outside the chat transaction."""
+    try:
+        async with SessionLocal() as session:
+            server = await McpServerRepository(session).get(server_id)
+            if server is None or (error is None and server.status != McpStatus.ERROR):
+                return
+            server.status = McpStatus.ERROR if error else McpStatus.CONNECTED
+            server.last_error, server.last_checked_at = error, datetime.now(UTC)
+            await session.commit()
+    except Exception:
+        log.exception("mcp_status_not_recorded", extra={"server_id": str(server_id)})
 
 
 def _header_names(server: McpServer) -> list[str]:
@@ -89,6 +116,9 @@ async def _sync(session: AsyncSession, server: McpServer) -> None:
 
 async def list_servers(session: AsyncSession) -> list[McpServerOut]:
     servers = await McpServerRepository(session).list()
+    for server in servers:
+        flag_unreadable(server)
+    await session.commit()
     names = exposed_names(servers)
     return [_out(server, names) for server in servers]
 

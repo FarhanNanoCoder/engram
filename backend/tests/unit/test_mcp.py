@@ -5,9 +5,11 @@ import pytest
 from mcp_types import CallToolResult, ImageContent, TextContent
 from pydantic import ValidationError
 
+from app.agents.tools import mcp_tool
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
 from app.agents.tools.mcp_tool import mcp_tools
+from app.mcp import service
 from app.mcp.naming import exposed_names
 from app.mcp.results import result_text, wrap_output
 from app.schemas.mcp import McpServerCreate
@@ -67,12 +69,58 @@ def test_registry_takes_only_enabled_connected_tools():
     assert added[0]["parameters"] == {"type": "object", "properties": {}}
 
 
-async def test_unreachable_server_fails_the_tool_not_the_chat():
+async def test_unreachable_server_fails_the_tool_not_the_chat(monkeypatch):
+    recorded = []
+
+    async def record_call(server_id, error):
+        recorded.append(error)
+
+    monkeypatch.setattr(mcp_tool, "record_call", record_call)
     [tool] = mcp_tools([server()])
     tool = type(tool)(**{**vars(tool), "target": type(tool.target)("http://127.0.0.1:1", "sse")})
     outcome = await tool.invoke({}, ToolContext())
     assert outcome.error == "Could not connect to the server"
     assert outcome.content_for_llm.startswith("Error: <tool_output")
+    assert recorded == ["Could not connect to the server"]
+
+
+async def test_call_outcome_updates_stored_status(monkeypatch):
+    stored = server()
+    stored.last_error = None
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def commit(self):
+            pass
+
+    class Servers:
+        def __init__(self, _):
+            pass
+
+        async def get(self, server_id):
+            return stored
+
+    monkeypatch.setattr(service, "SessionLocal", Session)
+    monkeypatch.setattr(service, "McpServerRepository", Servers)
+
+    await service.record_call(stored.id, "Could not connect to the server")
+    assert (stored.status, stored.last_error) == ("error", "Could not connect to the server")
+    assert stored.last_checked_at
+    await service.record_call(stored.id, None)
+    assert (stored.status, stored.last_error) == ("connected", None)
+
+
+def test_unreadable_headers_flag_the_server_and_drop_its_tools():
+    broken = server()
+    broken.headers_encrypted, broken.last_error = "not-a-token", None
+    assert mcp_tools([broken]) == []
+    assert broken.status == "error"
+    assert broken.last_error == "Stored headers could not be decrypted; re-enter them"
 
 
 @pytest.mark.parametrize(

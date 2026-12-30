@@ -82,6 +82,7 @@ class ChatOrchestrator:
     ) -> ChatResponse:
         with timer() as total:
             provider, model = await resolve(request.provider, request.model)
+            window = await context_window(provider, model)
             conversation = await self._conversation(session, request, user_id)
             history = await load_history(session, conversation.id)
             history_total = await MessageRepository(session).count(conversation.id)
@@ -95,7 +96,7 @@ class ChatOrchestrator:
         usage = summarize(
             result.breakdown,
             result.answer,
-            context_window=await context_window(provider, model),
+            context_window=window,
             history_included=len(history),
             history_total=history_total,
             memory_window=settings.memory_window_messages,

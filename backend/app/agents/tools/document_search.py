@@ -16,8 +16,7 @@ class DocumentSearchArgs(ToolArgs):
 def document_search_tool(retrieval: RetrievalService) -> ToolSpec:
     async def execute(args: DocumentSearchArgs, ctx: ToolContext) -> ToolOutcome:
         filters = SearchFilters(
-            document_id=args.document_id or ctx.document_id,
-            repository_id=ctx.repository_id,
+            document_id=None if ctx.scope else args.document_id,
             source_type=args.source_type.value if args.source_type else None,
         )
         return await run_search(retrieval, args.query, filters, ctx)

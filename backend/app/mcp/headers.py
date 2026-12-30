@@ -12,5 +12,5 @@ def unseal(token: str | None) -> dict[str, str]:
     if token is None:
         return {}
     if (value := decrypt(token)) is None:
-        raise UpstreamError("Stored headers cannot be decrypted; enter them again")
+        raise UpstreamError("Stored headers could not be decrypted; re-enter them")
     return json.loads(value)

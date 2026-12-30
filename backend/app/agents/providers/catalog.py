@@ -139,5 +139,8 @@ async def resolve(provider_id: str | None, model: str | None) -> tuple[ProviderI
 async def context_window(provider_id: ProviderId, model: str) -> int | None:
     if provider_id == "ollama":
         return settings.ollama_context_length
-    models = await list_openrouter_models()
+    try:
+        models = await list_openrouter_models()
+    except UpstreamError:
+        return None
     return next((m.context_length for m in models if m.id == model), None)

@@ -1,10 +1,12 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import IngestionJob, JobStatus
+from app.db.models import Document, DocumentStatus, IngestionJob, JobStatus
+
+ATTEMPTS_EXHAUSTED = "Worker stopped while processing (attempt limit reached)"
 
 
 class IngestionJobRepository:
@@ -55,12 +57,25 @@ class IngestionJobRepository:
         return job
 
     async def requeue_stale(self, older_than_seconds: int) -> int:
-        result = await self.session.execute(
-            update(IngestionJob)
+        stale = await self.session.scalars(
+            select(IngestionJob)
             .where(
                 IngestionJob.status == JobStatus.RUNNING,
                 IngestionJob.updated_at < func.now() - timedelta(seconds=older_than_seconds),
             )
-            .values(status=JobStatus.QUEUED, stage=None)
+            .with_for_update(skip_locked=True)
         )
-        return result.rowcount
+        requeued = 0
+        for job in stale.all():
+            # a job that kills the worker never reaches _mark_failed, so count the attempt here
+            job.retry_count += 1
+            if job.retry_count < job.max_retries:
+                job.status, job.stage = JobStatus.QUEUED, None
+                requeued += 1
+                continue
+            job.status, job.error_message = JobStatus.FAILED, ATTEMPTS_EXHAUSTED
+            job.finished_at = datetime.now(UTC)
+            document = await self.session.get(Document, job.document_id)
+            document.status, document.error_message = DocumentStatus.FAILED, ATTEMPTS_EXHAUSTED
+        await self.session.flush()
+        return requeued

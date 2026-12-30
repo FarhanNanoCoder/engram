@@ -7,7 +7,7 @@ import httpx2
 from mcp import Client, MCPError
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
-from mcp_types import CallToolResult
+from mcp_types import CONNECTION_CLOSED, CallToolResult
 
 from app.core.config import settings
 from app.core.exceptions import UpstreamError
@@ -24,10 +24,29 @@ class McpTarget:
     headers: dict[str, str] = field(default_factory=dict, repr=False)
 
 
-def _describe(exc: BaseException) -> str:
-    # never str() a transport error: it can carry the URL and its query string
+class McpConnectionError(UpstreamError):
+    """The server could not be reached, as opposed to one tool call going wrong."""
+
+
+def _root(exc: BaseException) -> BaseException:
     while isinstance(exc, BaseExceptionGroup):
         exc = exc.exceptions[0]
+    return exc
+
+
+def _lost_connection(exc: BaseException) -> bool:
+    exc = _root(exc)
+    if isinstance(exc, MCPError):
+        return exc.error.code == CONNECTION_CLOSED
+    # a slow tool is not a dead server
+    if isinstance(exc, httpx2.ReadTimeout):
+        return False
+    return isinstance(exc, httpx2.TransportError | httpx2.HTTPStatusError | ConnectionError)
+
+
+def _describe(exc: BaseException) -> str:
+    # never str() a transport error: it can carry the URL and its query string
+    exc = _root(exc)
     if isinstance(exc, TimeoutError | httpx2.TimeoutException):
         return f"Timed out after {settings.mcp_timeout_seconds:g}s"
     if isinstance(exc, httpx2.HTTPStatusError):
@@ -73,9 +92,12 @@ async def list_tools(target: McpTarget) -> list[dict]:
 
 
 async def call_tool(target: McpTarget, name: str, arguments: dict) -> CallToolResult:
+    connected = False
     try:
         async with asyncio.timeout(settings.mcp_timeout_seconds), _connect(target) as client:
+            connected = True
             result = await client.call_tool(name, arguments)
     except Exception as exc:
-        raise UpstreamError(_describe(exc)) from exc
+        lost = not connected or _lost_connection(exc)
+        raise (McpConnectionError if lost else UpstreamError)(_describe(exc)) from exc
     return result
