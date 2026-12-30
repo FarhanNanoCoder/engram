@@ -219,3 +219,34 @@ Frontend http://localhost:5173 · API http://localhost:8000/docs · Qdrant http:
 ## 12. Deferred (documented, not built)
 
 Hybrid keyword search (FR-14), reranker, OpenTelemetry exporter, streaming responses, auth/multi-tenant, Celery/Redis (the Postgres `SKIP LOCKED` queue supports multiple workers already).
+
+## 13. Context utilization
+
+Each assistant turn records how the model's context window was used, so the chat UI can show a per-thread usage panel.
+
+Measured on the **largest LLM call of the turn** (normally the final one, which carries the system prompt, history, user message and every tool call/result so far). Token counts are tiktoken estimates (`cl100k_base`) and labelled as estimates; `ChatMetadata.prompt_tokens` / `completion_tokens` remain the provider-reported totals summed over all iterations.
+
+```
+ContextUsage {
+  context_window: int | null,          # model limit; Ollama = OLLAMA_CONTEXT_LENGTH (default 32768), OpenRouter = catalog context_length
+  used_tokens: int,                    # sum of breakdown
+  breakdown: {
+    system: int,                       # system prompt + scope note
+    history: int,                      # prior conversation messages included via memory window
+    user_message: int,
+    tool_calls: int,                   # assistant tool-call requests (name + args)
+    tool_results: int,                 # tool outputs fed back (retrieved chunks, summaries, analyses)
+    completion: int                    # final answer tokens (estimate)
+  },
+  history_messages_included: int,
+  history_messages_total: int,         # messages in the thread before this turn
+  memory_window: int,                  # MEMORY_WINDOW_MESSAGES
+  retrieved_chunks: int,               # chunks returned by search tools this turn
+  estimated: true
+}
+ChatMetadata + context: ContextUsage | null
+```
+
+`/models` fills `context_length` for Ollama models from `OLLAMA_CONTEXT_LENGTH`. Persisted in assistant `meta.metadata.context`; older messages without it are tolerated.
+
+The frontend **Context panel** (collapsible right sidebar in chat, state persisted) shows for the current thread: a stacked bar of the latest turn's breakdown against `context_window`, a legend with tokens and %, memory-window coverage (e.g. "10 of 14 messages in context"), and thread totals computed client-side from message metadata (turns, provider tokens in/out, tool calls per tool, retrieved chunks, average latency).
