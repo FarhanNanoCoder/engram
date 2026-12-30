@@ -191,3 +191,11 @@ export interface ConversationDetail extends ConversationOut {
   messages: MessageOut[];
   tool_executions: ToolExecutionOut[];
 }
+
+export interface ProviderCredentialOut {
+  provider: ProviderId;
+  configured: boolean;
+  source: 'database' | 'env' | null;
+  api_key_preview: string | null;
+  updated_at: string | null;
+}

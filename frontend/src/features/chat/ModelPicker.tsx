@@ -1,8 +1,10 @@
+import { Link } from 'react-router-dom';
 import { Button } from '../../components/ui/Button/Button';
 import { ErrorBanner } from '../../components/ui/ErrorBanner/ErrorBanner';
 import { Select } from '../../components/ui/Field/Select';
 import { Spinner } from '../../components/ui/Spinner/Spinner';
 import type { useModelSelection } from '../../hooks/useModelSelection';
+import { useProviderCredentials } from '../../hooks/useProviderCredentials';
 import type { ModelInfo, ModelProvider, ProviderId } from '../../types/api';
 import styles from './ModelPicker.module.css';
 
@@ -49,6 +51,7 @@ export function ModelPicker({
   setProvider,
   setModel,
 }: ReturnType<typeof useModelSelection>) {
+  const credentials = useProviderCredentials();
   if (catalog.isLoading) return <Spinner label="Loading models" />;
   if (!current) {
     return (
@@ -62,6 +65,8 @@ export function ModelPicker({
   const providers = catalog.data!.providers;
   const unavailable = providers.filter((item) => !item.available);
   const hint = emptyHint(provider);
+  const needsKey = (id: ProviderId) =>
+    credentials.data?.some((item) => item.provider === id && !item.configured);
 
   return (
     <div className={styles.picker}>
@@ -94,7 +99,12 @@ export function ModelPicker({
       </div>
       {unavailable.map((item) => (
         <p key={item.id} className={styles.hint}>
-          {item.label}: {item.error ?? 'unavailable'}
+          {item.label}:{' '}
+          {needsKey(item.id) ? (
+            <Link to="/settings">Add {item.label} key</Link>
+          ) : (
+            (item.error ?? 'unavailable')
+          )}
         </p>
       ))}
       {hint && <p className={styles.hint}>{hint}</p>}
