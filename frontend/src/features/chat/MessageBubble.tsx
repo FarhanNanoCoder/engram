@@ -76,6 +76,7 @@ export function MessageBubble({ message: saved, waiting, conversationId, retryDi
         <AnswerMarkdown
           content={message.content}
           citationIndexes={sources.map((source) => source.index)}
+          streaming={live}
           onCite={cite}
         />
       )}

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
-type Panel = 'context' | 'mcp';
+// 'code' is the block detail view: it replaces the others and is never persisted.
+type Panel = 'context' | 'mcp' | 'code';
 
 // 1400 = nav 256 + conversations 240 + chat 560 + widest panel 340; 1700 fits both panels.
 export const DOCKED_QUERY = '(min-width: 1400px)';
@@ -12,9 +13,9 @@ const listeners = new Set<() => void>();
 const storageKey = (panel: Panel) => `engram.${panel}-panel-open`;
 const stored = (panel: Panel) => docked.matches && localStorage.getItem(storageKey(panel)) === 'true';
 
-function restore(): Record<Panel, boolean> {
-  const mcp = stored('mcp');
-  return { mcp, context: stored('context') && (both.matches || !mcp) };
+function restore(code = false): Record<Panel, boolean> {
+  const mcp = !code && stored('mcp');
+  return { code, mcp, context: !code && stored('context') && (both.matches || !mcp) };
 }
 
 let state = restore();
@@ -24,8 +25,8 @@ function publish(next: Record<Panel, boolean>) {
   listeners.forEach((listener) => listener());
 }
 
-docked.addEventListener('change', () => publish(restore()));
-both.addEventListener('change', () => publish(restore()));
+docked.addEventListener('change', () => publish(restore(state.code)));
+both.addEventListener('change', () => publish(restore(state.code)));
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -36,8 +37,12 @@ function subscribe(listener: () => void) {
 
 function setOpen(panel: Panel, open: boolean) {
   const next = { ...state, [panel]: open };
-  if (open && !both.matches) next[panel === 'mcp' ? 'context' : 'mcp'] = false;
-  if (docked.matches) {
+  if (open && panel === 'code') next.context = next.mcp = false;
+  else if (open) {
+    next.code = false;
+    if (!both.matches) next[panel === 'mcp' ? 'context' : 'mcp'] = false;
+  }
+  if (docked.matches && panel !== 'code') {
     localStorage.setItem(storageKey('context'), String(next.context));
     localStorage.setItem(storageKey('mcp'), String(next.mcp));
   }
@@ -47,8 +52,9 @@ function setOpen(panel: Panel, open: boolean) {
 const actions = {
   context: { toggle: () => setOpen('context', !state.context), close: () => setOpen('context', false) },
   mcp: { toggle: () => setOpen('mcp', !state.mcp), close: () => setOpen('mcp', false) },
+  code: { show: () => setOpen('code', true), close: () => setOpen('code', false) },
 };
 
-export function usePanel(panel: Panel) {
+export function usePanel<P extends Panel>(panel: P) {
   return { open: useSyncExternalStore(subscribe, () => state[panel]), ...actions[panel] };
 }

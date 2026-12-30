@@ -13,6 +13,7 @@ import type { ChatRequest } from '@/types/api';
 import { ChatComposer } from './ChatComposer';
 import { ContextSidebar } from './context/ContextSidebar';
 import { ContextToggle } from './context/ContextToggle';
+import { CodePanel } from './markdown/CodePanel';
 import { MessageList } from './MessageList';
 import { ModelPicker } from './ModelPicker';
 import { turnMessages } from './stream/turnReducer';
@@ -111,6 +112,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
             null
           }
         />
+        <CodePanel />
       </div>
     </section>
   );

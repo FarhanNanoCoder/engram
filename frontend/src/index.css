@@ -86,14 +86,20 @@
   --success: oklch(0.5 0.11 155);
   --warning: oklch(0.52 0.11 65);
   --info: oklch(0.5 0.12 245);
-  --ctx-system: var(--chart-4);
-  --ctx-tool-defs: var(--chart-2);
-  --ctx-history: var(--chart-1);
-  --ctx-user: var(--primary);
-  --ctx-tool-calls: oklch(0.72 0.1 184);
-  --ctx-tool-results: oklch(0.36 0.065 188);
-  --ctx-completion: oklch(0.86 0.08 182);
+  --ctx-system: oklch(0.58 0.21 295);
+  --ctx-tool-defs: oklch(0.76 0.16 75);
+  --ctx-history: oklch(0.58 0.18 258);
+  --ctx-user: oklch(0.66 0.21 355);
+  --ctx-tool-calls: oklch(0.72 0.13 210);
+  --ctx-tool-results: oklch(0.68 0.19 42);
+  --ctx-completion: oklch(0.66 0.16 148);
   --ctx-free: var(--muted);
+  --syn-keyword: oklch(0.5 0.2 305);
+  --syn-string: oklch(0.49 0.12 150);
+  --syn-number: oklch(0.55 0.15 50);
+  --syn-title: oklch(0.5 0.17 258);
+  --syn-type: oklch(0.51 0.1 200);
+  --syn-attr: oklch(0.52 0.17 355);
   color-scheme: light;
 }
 
@@ -133,11 +139,19 @@
   --sidebar-accent-foreground: oklch(0.96 0.008 260);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.65 0.11 184);
-  --ctx-system: var(--chart-1);
-  --ctx-tool-defs: var(--chart-2);
-  --ctx-history: var(--chart-4);
-  --ctx-tool-results: oklch(0.48 0.08 186);
-  --ctx-completion: oklch(0.9 0.07 182);
+  --ctx-system: oklch(0.7 0.17 297);
+  --ctx-tool-defs: oklch(0.82 0.14 80);
+  --ctx-history: oklch(0.69 0.15 255);
+  --ctx-user: oklch(0.74 0.17 355);
+  --ctx-tool-calls: oklch(0.82 0.12 208);
+  --ctx-tool-results: oklch(0.74 0.16 45);
+  --ctx-completion: oklch(0.77 0.15 150);
+  --syn-keyword: oklch(0.76 0.14 305);
+  --syn-string: oklch(0.8 0.12 150);
+  --syn-number: oklch(0.8 0.12 60);
+  --syn-title: oklch(0.76 0.11 250);
+  --syn-type: oklch(0.8 0.1 195);
+  --syn-attr: oklch(0.77 0.12 355);
   color-scheme: dark;
 }
 
@@ -181,16 +195,19 @@
   .markdown > :last-child {
     @apply mb-0;
   }
-  .markdown :is(p, ul, ol, pre, table, blockquote) {
+  .markdown :is(p, ul, ol, blockquote) {
     @apply my-3;
   }
   .markdown :is(h1, h2, h3, h4) {
-    @apply mt-5 mb-2 font-semibold tracking-tight;
+    @apply mt-6 mb-2 leading-snug font-bold tracking-tight;
   }
   .markdown h1 {
-    @apply text-lg;
+    @apply text-xl;
   }
   .markdown h2 {
+    @apply text-lg;
+  }
+  .markdown h3 {
     @apply text-base;
   }
   .markdown ul {
@@ -199,26 +216,64 @@
   .markdown ol {
     @apply list-decimal pl-5;
   }
+  .markdown li {
+    @apply my-1 pl-1;
+  }
+  .markdown li::marker {
+    @apply text-muted-foreground;
+  }
+  .markdown li > :is(ul, ol) {
+    @apply my-1;
+  }
   .markdown a {
     @apply text-link underline underline-offset-4;
   }
   .markdown blockquote {
-    @apply border-primary/50 text-muted-foreground border-l-2 pl-3;
+    @apply border-primary bg-muted/50 text-muted-foreground rounded-r-lg border-l-3 py-2 pr-3 pl-4;
   }
-  .markdown code {
-    @apply bg-muted rounded px-1.5 py-0.5 font-mono text-[0.85em];
+  .markdown blockquote > * {
+    @apply my-1;
   }
-  .markdown pre {
-    @apply bg-muted/50 overflow-x-auto rounded-lg border p-3 leading-6;
+  .markdown hr {
+    @apply my-5;
   }
-  .markdown pre code {
-    @apply bg-transparent p-0 wrap-normal;
+  .markdown :not(pre) > code {
+    @apply bg-muted rounded-md border px-1.5 py-0.5 font-mono text-[0.84em];
   }
   .markdown table {
-    @apply block overflow-x-auto;
+    @apply w-full border-collapse;
   }
   .markdown :is(th, td) {
-    @apply border px-3 py-1 text-left;
+    @apply border-b px-3 py-1.5 text-left align-top wrap-normal;
+  }
+  .markdown th {
+    @apply bg-muted/60 font-semibold;
+  }
+  .markdown tr:last-child td {
+    @apply border-b-0;
+  }
+
+  .syntax :is(.hljs-comment, .hljs-quote) {
+    color: var(--muted-foreground);
+    font-style: italic;
+  }
+  .syntax :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta, .hljs-doctag) {
+    color: var(--syn-keyword);
+  }
+  .syntax :is(.hljs-string, .hljs-regexp, .hljs-addition) {
+    color: var(--syn-string);
+  }
+  .syntax :is(.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet) {
+    color: var(--syn-number);
+  }
+  .syntax :is(.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class) {
+    color: var(--syn-title);
+  }
+  .syntax :is(.hljs-type, .hljs-built_in, .hljs-variable, .hljs-template-variable) {
+    color: var(--syn-type);
+  }
+  .syntax :is(.hljs-attr, .hljs-attribute, .hljs-name, .hljs-tag, .hljs-deletion) {
+    color: var(--syn-attr);
   }
 }
 

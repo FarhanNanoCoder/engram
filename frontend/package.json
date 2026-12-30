@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "test": "node --experimental-strip-types src/features/chat/citations.test.ts && node --experimental-strip-types src/features/chat/modelSelection.test.ts && node --experimental-strip-types src/features/chat/context/contextStats.test.ts && node --experimental-strip-types src/features/mcp/serverValidation.test.ts && node --experimental-strip-types src/api/sse.test.ts && node --experimental-strip-types src/features/chat/stream/turnReducer.test.ts && node --experimental-strip-types src/features/settings/modelSuggestions.test.ts"
+    "test": "node --experimental-strip-types src/features/chat/markdown/codeInfo.test.ts && node --experimental-strip-types src/features/chat/citations.test.ts && node --experimental-strip-types src/features/chat/modelSelection.test.ts && node --experimental-strip-types src/features/chat/context/contextStats.test.ts && node --experimental-strip-types src/features/mcp/serverValidation.test.ts && node --experimental-strip-types src/api/sse.test.ts && node --experimental-strip-types src/features/chat/stream/turnReducer.test.ts && node --experimental-strip-types src/features/settings/modelSuggestions.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist-mono": "^6.0.1",
@@ -19,6 +19,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
+    "highlight.js": "^11.13.0",
     "lucide-react": "^1.97.0",
     "motion": "^15.0.3",
     "radix-ui": "^1.10.1",
