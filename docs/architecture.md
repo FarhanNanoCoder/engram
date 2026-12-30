@@ -50,12 +50,12 @@ engram/
 │   │   ├── main.py
 │   │   ├── api/routes/      # documents, ingestion, search, chat, conversations, health
 │   │   ├── api/dependencies.py
-│   │   ├── core/            # config, logging, exceptions, observability
+│   │   ├── core/            # config, logging, exceptions, observability, tokens
 │   │   ├── db/              # session, models/, repositories/, migrations/
 │   │   ├── schemas/         # pydantic request/response models
 │   │   ├── ingestion/       # parsers/, chunkers/, embedding, sources, pipeline, service
 │   │   ├── retrieval/       # vector_store, retriever, context, service
-│   │   ├── agents/          # orchestrator, prompts, memory, llm, chains/, tools/
+│   │   ├── agents/          # orchestrator, agent_loop, prompts, memory, llm, usage, chains/, tools/
 │   │   └── workers/         # ingestion_worker
 │   └── tests/               # unit/, evaluation/, fixtures/
 └── frontend/
@@ -213,7 +213,7 @@ make eval    # retrieval evaluation (Precision@K, Recall@K, MRR)
 make test    # backend unit tests + frontend typecheck
 ```
 
-Frontend http://localhost:5173 · API http://localhost:8000/docs · Qdrant http://localhost:6333/dashboard
+Frontend http://localhost:5173 · API http://localhost:8000/docs · Qdrant http://localhost:6333/dashboard · Postgres localhost:5433 (override with `POSTGRES_HOST_PORT`)
 
 ## 12. Deferred (documented, not built)
 
