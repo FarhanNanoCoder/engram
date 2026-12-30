@@ -10,8 +10,8 @@ help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
 setup: ## Create backend/.env from the example
-	@test -f backend/.env || cp backend/.env.example backend/.env
-	@echo "backend/.env ready (add OPENROUTER_API_KEY to enable OpenRouter)"
+	@test -f backend/.env || sed "s/^SECRET_KEY=change-me/SECRET_KEY=$$(openssl rand -hex 32)/" backend/.env.example > backend/.env
+	@echo "backend/.env ready (OpenRouter key can be added from the Settings page)"
 
 models: ## Pull the default local Ollama models
 	ollama pull $(OLLAMA_EMBED_MODEL)
