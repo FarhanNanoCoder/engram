@@ -9,8 +9,9 @@ AI engineering knowledge assistant. Ingest docs, source files and public GitHub 
 ## Quick start
 
 ```bash
-make setup        # creates backend/.env, then set OPENAI_API_KEY in it
-make dev          # postgres, qdrant, api, worker, frontend
+make models       # pull local models into Ollama (qwen3:30b-a3b, qwen3-embedding:0.6b)
+make setup        # creates backend/.env (add OPENROUTER_API_KEY to enable OpenRouter)
+make dev          # starts Ollama on the host, then postgres, qdrant, api, worker, frontend
 make seed         # optional: index sample docs
 ```
 
@@ -20,7 +21,7 @@ make seed         # optional: index sample docs
 | API docs | http://localhost:8000/docs |
 | Qdrant dashboard | http://localhost:6333/dashboard |
 
-Any OpenAI-compatible endpoint works: set `OPENAI_BASE_URL`, `LLM_MODEL`, `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS`.
+Chat runs on local Ollama models by default; open-weight OpenRouter models are selectable from the chat UI once `OPENROUTER_API_KEY` is set. Embeddings always use the configured `EMBEDDING_*` endpoint. Requires [Ollama](https://ollama.com) on the host. See [model providers](docs/model-providers.md).
 
 ## Commands
 
@@ -43,5 +44,6 @@ Any OpenAI-compatible endpoint works: set `OPENAI_BASE_URL`, `LLM_MODEL`, `EMBED
 ## Docs
 
 - [Architecture](docs/architecture.md) — components, data model, pipeline, API
+- [Model providers](docs/model-providers.md) — Ollama / OpenRouter chat, embeddings
 - [Backend module contracts](docs/backend-modules.md) — internal interfaces
 - [PRD](docs/prd.md)

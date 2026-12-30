@@ -98,7 +98,7 @@ Collection `engineering_knowledge`, cosine distance, size = `EMBEDDING_DIMENSION
   "document_name": "auth.md", "source_type": "markdown", "file_path": "docs/auth.md",
   "chunk_type": "section|function|class|code|text", "content": "...",
   "start_line": 20, "end_line": 55, "sequence": 3,
-  "content_hash": "sha256", "embedding_model": "text-embedding-3-small"
+  "content_hash": "sha256", "embedding_model": "qwen3-embedding:0.6b"
 }
 ```
 
@@ -128,7 +128,7 @@ Retrieval is LLM-free and independently testable; `tests/evaluation` measures Pr
 
 ## 7. Agent orchestration
 
-Single tool-calling agent (LangChain `ChatOpenAI.bind_tools`) with a backend-controlled loop:
+Single tool-calling agent (LangChain `ChatOpenAI.bind_tools` against an OpenAI-compatible provider — local Ollama or OpenRouter, chosen per request, see [model-providers.md](model-providers.md)) with a backend-controlled loop:
 
 1. Load conversation (or create), last `MEMORY_WINDOW_MESSAGES` messages as history.
 2. System prompt: grounding rules, untrusted-content rule, tool catalogue, cite with `[n]`.
@@ -206,7 +206,8 @@ Backend: one `backend/.env` (copied from `.env.example`) with `local`, `dev` (do
 ## 11. Running
 
 ```
-make setup   # copy backend/.env.example → backend/.env, set OPENAI_API_KEY
+make models  # pull qwen3:30b-a3b + qwen3-embedding:0.6b into host Ollama
+make setup   # copy backend/.env.example → backend/.env
 make dev     # postgres, qdrant, api, worker, frontend
 make seed    # index sample docs in backend/tests/fixtures/docs
 make eval    # retrieval evaluation (Precision@K, Recall@K, MRR)

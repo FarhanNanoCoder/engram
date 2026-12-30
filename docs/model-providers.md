@@ -1,0 +1,77 @@
+# Model providers
+
+Engram runs chat and embeddings against OpenAI-compatible endpoints. Two chat providers are supported and selectable per request from the UI; embeddings use one fixed provider (changing it requires re-indexing).
+
+| Role | Default | Alternative |
+|---|---|---|
+| Chat | Ollama (local) `qwen3:30b-a3b` | OpenRouter, open-weight models only |
+| Embeddings | Ollama (local) `qwen3-embedding:0.6b`, 1024 dims | any OpenAI-compatible `/v1/embeddings` |
+
+Ollama runs natively on the host (Metal GPU); containers reach it at `http://host.docker.internal:11434`.
+
+## Settings (`backend/.env`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `ollama` | default chat provider: `ollama` \| `openrouter` |
+| `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama root (native API at `/api`, OpenAI-compatible at `/v1`) |
+| `OLLAMA_CHAT_MODEL` | `qwen3:30b-a3b` | default local chat model |
+| `OPENROUTER_API_KEY` | empty | OpenRouter disabled when empty |
+| `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | |
+| `OPENROUTER_CHAT_MODEL` | `qwen/qwen3-30b-a3b` | default OpenRouter chat model |
+| `EMBEDDING_BASE_URL` | `http://host.docker.internal:11434/v1` | |
+| `EMBEDDING_API_KEY` | `ollama` | |
+| `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | |
+| `EMBEDDING_DIMENSIONS` | `1024` | must match the model |
+| `LLM_TIMEOUT_SECONDS` | `180` | local models are slower |
+
+`OPENAI_API_KEY`, `OPENAI_BASE_URL` and `LLM_MODEL` are removed.
+
+## API
+
+### `GET /api/v1/models`
+
+```json
+{
+  "default_provider": "ollama",
+  "providers": [
+    {
+      "id": "ollama",
+      "label": "Local (Ollama)",
+      "available": true,
+      "error": null,
+      "default_model": "qwen3:30b-a3b",
+      "models": [
+        { "id": "qwen3:30b-a3b", "name": "qwen3:30b-a3b", "context_length": null, "supports_tools": null, "free": true }
+      ]
+    },
+    {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "available": false,
+      "error": "OPENROUTER_API_KEY is not set",
+      "default_model": "qwen/qwen3-30b-a3b",
+      "models": []
+    }
+  ]
+}
+```
+
+- Ollama models: `GET {OLLAMA_BASE_URL}/api/tags`, excluding embedding models (name contains `embed`). Unreachable → `available: false`, `error` set.
+- OpenRouter models: `GET {OPENROUTER_BASE_URL}/models`, kept only when the id's vendor prefix is an open-weight publisher (`qwen`, `meta-llama`, `deepseek`, `mistralai`, `google/gemma*`, `microsoft/phi*`, `nousresearch`, `moonshotai`, `z-ai`, `thudm`, `openai/gpt-oss*`, `nvidia`, `ibm-granite`, `allenai`) and `supported_parameters` contains `tools`. `free` = id ends with `:free` or prompt+completion price is 0. Sorted: free first, then name. Cached in-process for 10 minutes.
+
+### `POST /api/v1/chat` additions
+
+```
+ChatRequest  + provider?: "ollama" | "openrouter"   (default LLM_PROVIDER)
+             + model?: string (≤200)                 (default provider's default_model)
+ChatMetadata + provider: string
+```
+
+Unknown provider, unavailable provider, or model not in that provider's list → 422 `{"detail": ...}`. The selected model is used for the whole turn, including `summarize_document` and `analyze_code` chains.
+
+Qwen3 may emit `<think>…</think>`; it is stripped from the final answer.
+
+## Qdrant dimension changes
+
+On startup `ensure_collection` compares the collection's vector size with `EMBEDDING_DIMENSIONS`. Mismatch with zero points → collection recreated. Mismatch with points → startup error log and ingestion jobs fail with an explicit message; run `make clean` or re-create the collection and re-index.

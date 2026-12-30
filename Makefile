@@ -1,19 +1,29 @@
 COMPOSE := docker compose
 PROD := $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml
 
-.PHONY: help setup dev up down logs ps restart migrate seed eval test shell prod prod-down clean
+OLLAMA_CHAT_MODEL ?= qwen3:30b-a3b
+OLLAMA_EMBED_MODEL ?= qwen3-embedding:0.6b
+
+.PHONY: help setup models ollama dev up down logs ps restart migrate seed eval test shell prod prod-down clean
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
 setup: ## Create backend/.env from the example
 	@test -f backend/.env || cp backend/.env.example backend/.env
-	@echo "backend/.env ready - set OPENAI_API_KEY"
+	@echo "backend/.env ready (add OPENROUTER_API_KEY to enable OpenRouter)"
 
-dev: setup ## Build and run the full stack in the foreground
+models: ## Pull the default local Ollama models
+	ollama pull $(OLLAMA_EMBED_MODEL)
+	ollama pull $(OLLAMA_CHAT_MODEL)
+
+ollama: ## Start Ollama on the host if it is not running
+	@pgrep -x ollama >/dev/null || (nohup ollama serve >/tmp/ollama.log 2>&1 &) && echo "ollama running"
+
+dev: setup ollama ## Build and run the full stack in the foreground
 	$(COMPOSE) up --build
 
-up: setup ## Run the full stack in the background
+up: setup ollama ## Run the full stack in the background
 	$(COMPOSE) up --build -d
 
 down: ## Stop the stack
