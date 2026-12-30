@@ -1,4 +1,4 @@
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
@@ -37,6 +37,27 @@ class ToolExecutionInfo(BaseModel):
     duration_ms: int
     input: dict[str, Any]
     error: str | None = None
+
+
+class ThinkingTrace(BaseModel):
+    type: Literal["thinking"] = "thinking"
+    step: int
+    text: str
+    duration_ms: int = 0
+
+
+class ToolTrace(BaseModel):
+    type: Literal["tool"] = "tool"
+    id: str
+    tool: str
+    status: str
+    duration_ms: int = 0
+    input: dict[str, Any]
+    error: str | None = None
+    summary: str | None = None
+
+
+TraceItem = ThinkingTrace | ToolTrace
 
 
 class ContextBreakdown(BaseModel):
@@ -85,3 +106,5 @@ class ChatResponse(BaseModel):
     sources: list[Source]
     tool_executions: list[ToolExecutionInfo]
     metadata: ChatMetadata
+    trace: list[TraceItem] = []
+    stopped: bool = False

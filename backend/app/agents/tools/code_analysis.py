@@ -12,7 +12,9 @@ class CodeAnalysisArgs(ToolArgs):
 def code_analysis_tool(chain: AnalysisChain) -> ToolSpec:
     async def execute(args: CodeAnalysisArgs, ctx: ToolContext) -> ToolOutcome:
         result = await chain.run(args.code, args.question, ctx.usage)
-        return ToolOutcome(result.model_dump_json(), summary=result.explanation[:200])
+        return ToolOutcome(
+            result.model_dump_json(), summary=result.explanation[:200], label="analyzed code"
+        )
 
     return ToolSpec(
         "analyze_code",

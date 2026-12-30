@@ -1,24 +1,27 @@
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
+from time import perf_counter
 from uuid import UUID
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.agent_loop import AgentLoop, AgentResult
+from app.agents.agent_loop import AgentLoop
 from app.agents.citations import strip_dangling_citations
 from app.agents.context_usage import summarize
+from app.agents.events import TurnRecorder
 from app.agents.llm import create_llm
 from app.agents.memory import load_history
 from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
 from app.agents.providers.catalog import context_window, resolve
+from app.agents.think import strip_think
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
 from app.agents.tools.mcp_tool import load_mcp_tools
 from app.core.config import ProviderId, settings
 from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
-from app.core.observability import timer
+from app.core.text import strip_nul
 from app.db.models import Conversation
 from app.db.repositories import (
     ConversationRepository,
@@ -32,6 +35,7 @@ from app.schemas.chat import (
     ChatMetadata,
     ChatRequest,
     ChatResponse,
+    ContextBreakdown,
     ContextUsage,
     Source,
 )
@@ -39,6 +43,7 @@ from app.schemas.chat import (
 log = get_logger(__name__)
 TITLE_LENGTH = 60
 SNIPPET_LENGTH = 300
+STOPPED_ANSWER = "_(stopped)_"
 
 
 def _system_prompt(request: ChatRequest, provider: ProviderId) -> str:
@@ -79,35 +84,94 @@ class ChatOrchestrator:
         self._loop_for = loop_for
 
     async def chat(
-        self, session: AsyncSession, request: ChatRequest, user_id: str | None = None
+        self,
+        session: AsyncSession,
+        request: ChatRequest,
+        user_id: str | None = None,
+        turn: TurnRecorder | None = None,
     ) -> ChatResponse:
-        with timer() as total:
-            # these open their own short sessions, so run them before this one takes a connection
-            provider, model = await resolve(request.provider, request.model)
-            window = await context_window(provider, model)
-            loop = await self._loop_for(provider, model)
-            history, history_total = await self._history(session, request.conversation_id)
-            messages = [
-                SystemMessage(_system_prompt(request, provider)),
-                *history,
-                HumanMessage(request.message),
-            ]
-            ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
+        """One agent turn. A live recorder (streaming) also gets the conversation up front
+        and saves what it has when the turn is stopped."""
+        turn = turn or TurnRecorder()
+        created = False
+        started = perf_counter()
+        # these open their own short sessions, so run them before this one takes a connection
+        provider, model = await resolve(request.provider, request.model)
+        window = await context_window(provider, model)
+        loop = await self._loop_for(provider, model)
+        history, history_total = await self._history(session, request.conversation_id)
+        messages = [
+            SystemMessage(_system_prompt(request, provider)),
+            *history,
+            HumanMessage(request.message),
+        ]
+        ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
+        included = len(history)
+
+        async def save(stopped: bool = False) -> ChatResponse:
+            result = turn.result
+            if stopped:
+                result.answer = strip_nul(strip_think(turn.answer)) or STOPPED_ANSWER
+            usage = summarize(
+                result.breakdown or ContextBreakdown(),
+                result.answer,
+                context_window=window,
+                history_included=included - result.history_dropped,
+                history_total=history_total,
+                memory_window=settings.memory_window_messages,
+                retrieved_chunks=len(ctx.sources),
+            )
+            conversation = await self._conversation(session, request, user_id)
+            return await self._persist(
+                session,
+                conversation,
+                request.message,
+                ctx,
+                turn,
+                usage,
+                (perf_counter() - started) * 1000,
+                provider,
+                model,
+                stopped,
+            )
+
+        if turn.live:
+            if request.conversation_id is None:
+                conversation = await self._conversation(session, request, user_id)
+                await session.commit()
+                request = request.model_copy(update={"conversation_id": conversation.id})
+                created = True
+            turn.emit(
+                "start",
+                {
+                    "conversation_id": str(request.conversation_id),
+                    "provider": provider,
+                    "model": model,
+                    "created": created,
+                },
+            )
+        try:
             # no session is open while the model and tools run
-            result = await loop.run(messages, ctx, window)
-        usage = summarize(
-            result.breakdown,
-            result.answer,
-            context_window=window,
-            history_included=len(history) - result.history_dropped,
-            history_total=history_total,
-            memory_window=settings.memory_window_messages,
-            retrieved_chunks=len(ctx.sources),
-        )
-        conversation = await self._conversation(session, request, user_id)
-        return await self._persist(
-            session, conversation, request.message, ctx, result, usage, total.ms, provider, model
-        )
+            await loop.run(messages, ctx, window, turn)
+            # past this point a disconnect must not interrupt the write
+            turn.committing = True
+            return await save()
+        except BaseException:
+            if turn.stopped and not turn.committing:
+                turn.close_open_items()
+                await session.rollback()
+                await save(stopped=True)
+            elif created:
+                await self._discard_empty(session, request.conversation_id)
+            raise
+
+    async def _discard_empty(self, session: AsyncSession, conversation_id: UUID) -> None:
+        await session.rollback()
+        conversations = ConversationRepository(session)
+        conversation = await conversations.get(conversation_id, lock=True)
+        if conversation and not await MessageRepository(session).count(conversation_id):
+            await conversations.delete(conversation)
+        await session.commit()
 
     async def _history(
         self, session: AsyncSession, conversation_id: UUID | None
@@ -140,12 +204,14 @@ class ChatOrchestrator:
         conversation: Conversation,
         question: str,
         ctx: ToolContext,
-        result: AgentResult,
+        turn: TurnRecorder,
         usage: ContextUsage,
         latency_ms: float,
         provider: ProviderId,
         model: str,
+        stopped: bool,
     ) -> ChatResponse:
+        result = turn.result
         sources = _sources(ctx)
         answer = strip_dangling_citations(result.answer, len(sources))
         executions = [run.info for run in result.tool_runs]
@@ -172,6 +238,8 @@ class ChatOrchestrator:
                 "sources": [s.model_dump(mode="json") for s in sources],
                 "tool_executions": [e.model_dump(mode="json") for e in executions],
                 "metadata": metadata.model_dump(mode="json"),
+                "trace": [item.model_dump(mode="json") for item in turn.trace],
+                "stopped": stopped,
             },
         )
         for run in result.tool_runs:
@@ -195,6 +263,8 @@ class ChatOrchestrator:
             sources=sources,
             tool_executions=executions,
             metadata=metadata,
+            trace=turn.trace,
+            stopped=stopped,
         )
         await session.commit()
         log.info("chat_completed", extra=metadata.model_dump(exclude={"model"}))

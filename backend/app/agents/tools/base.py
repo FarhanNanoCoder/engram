@@ -42,6 +42,8 @@ class ToolOutcome:
     summary: str | None
     sources: list[SearchResult] = field(default_factory=list)
     error: str | None = None
+    # short text for the live timeline; the summary is used when unset
+    label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,8 +86,10 @@ async def run_search(
     ctx.retrieval_ms += elapsed.ms
     content, used = ContextBuilder().build(results, ctx.index_of)
     files = sorted({r.file_path for r in used})
+    documents = len({r.document_id for r in used})
     return ToolOutcome(
         content_for_llm=note + (content or "No relevant content found."),
         summary=f"{len(used)} chunks from {', '.join(files)}" if used else "no results",
         sources=used,
+        label=f"{len(used)} chunks from {documents} documents" if used else "no results",
     )

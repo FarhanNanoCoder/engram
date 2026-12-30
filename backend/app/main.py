@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from app.api.middleware import BodyLimit, OriginGuard, request_context
+from app.api.middleware import BodyLimit, OriginGuard, RequestContext
 from app.api.routes import api_router
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
@@ -37,6 +37,6 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-Request-ID", "X-Response-Time-ms"],
 )
-app.middleware("http")(request_context)
+app.add_middleware(RequestContext)
 register_exception_handlers(app)
 app.include_router(api_router, prefix=settings.api_prefix)

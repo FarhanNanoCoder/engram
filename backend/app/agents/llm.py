@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from langchain_core.outputs import ChatGenerationChunk
 from langchain_openai import ChatOpenAI
 
 from app.agents.providers.registry import Provider, get_provider
@@ -8,11 +9,29 @@ from app.core.config import ProviderId, settings
 OPENROUTER_HEADERS = {"HTTP-Referer": "http://localhost", "X-Title": "Engram"}
 
 
+class ReasoningChatOpenAI(ChatOpenAI):
+    """ChatOpenAI drops the reasoning delta that Ollama and OpenRouter stream; keep it."""
+
+    def _convert_chunk_to_generation_chunk(
+        self, chunk: dict, default_chunk_class: type, base_generation_info: dict | None
+    ) -> ChatGenerationChunk | None:
+        generation = super()._convert_chunk_to_generation_chunk(
+            chunk, default_chunk_class, base_generation_info
+        )
+        choices = chunk.get("choices")
+        if generation is not None and choices:
+            delta = choices[0].get("delta") or {}
+            if reasoning := delta.get("reasoning") or delta.get("reasoning_content"):
+                generation.message.additional_kwargs["reasoning_content"] = reasoning
+        return generation
+
+
 # the provider carries the API key, so a changed key builds a new client
 @lru_cache(maxsize=32)
 def _client(provider: Provider, model: str) -> ChatOpenAI:
-    return ChatOpenAI(
+    return ReasoningChatOpenAI(
         model=model,
+        stream_usage=True,
         temperature=settings.llm_temperature,
         timeout=settings.llm_timeout_seconds,
         max_retries=settings.llm_max_retries,

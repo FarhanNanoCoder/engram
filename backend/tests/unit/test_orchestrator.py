@@ -1,8 +1,9 @@
+import json
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
 
 from app.agents import orchestrator as module
 from app.agents.agent_loop import AgentLoop
@@ -33,8 +34,16 @@ class FakeLLM:
     def bind_tools(self, _):
         return self
 
-    async def ainvoke(self, messages):
-        return self.replies.pop(0)
+    async def astream(self, messages):
+        reply = self.replies.pop(0)
+        yield AIMessageChunk(
+            content=reply.content,
+            tool_call_chunks=[
+                {"name": c["name"], "args": json.dumps(c["args"]), "id": c["id"], "index": i}
+                for i, c in enumerate(reply.tool_calls)
+            ],
+            usage_metadata=reply.usage_metadata,
+        )
 
 
 class FakeRetrieval:
@@ -152,10 +161,10 @@ async def test_no_session_is_open_during_the_llm_call_and_deletion_is_a_404(monk
             return rows.get("c")
 
     class DeletingLLM(FakeLLM):
-        async def ainvoke(self, messages):
+        async def astream(self, messages):
             assert not session.open
             rows.clear()
-            return AIMessage("answer")
+            yield AIMessageChunk(content="answer")
 
     async def resolve(provider, model):
         return "ollama", "m"

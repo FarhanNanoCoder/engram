@@ -44,7 +44,10 @@ class McpTool:
         text = result_text(result, settings.mcp_max_result_chars)
         if result.is_error:
             return self._failed(text or "The tool reported an error")
-        return ToolOutcome(wrap_output(self.server_name, text), text[:SUMMARY_LENGTH])
+        size = f"{len(text) / 1000:.1f}k" if len(text) >= 1000 else str(len(text))
+        return ToolOutcome(
+            wrap_output(self.server_name, text), text[:SUMMARY_LENGTH], label=f"MCP: {size} chars"
+        )
 
     def _failed(self, message: str) -> ToolOutcome:
         content = f"Error: {wrap_output(self.server_name, message)}"
