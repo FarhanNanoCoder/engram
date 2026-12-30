@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
-import { linkCitations } from './citations.ts';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { remarkCitations } from './citations.ts';
 
-assert.equal(linkCitations('see [1].', [1]), 'see [\\[1\\]](#cite-1).');
-assert.equal(linkCitations('[1, 2]', [1, 2]), '[\\[1\\]](#cite-1)[\\[2\\]](#cite-2)');
-assert.equal(linkCitations('[3]', [1]), '[3]');
-assert.equal(linkCitations('`a[1]` ```\nb[1]\n```', [1]), '`a[1]` ```\nb[1]\n```');
-assert.equal(linkCitations('[1](http://x)', [1]), '[1](http://x)');
-assert.equal(linkCitations('see [1].', []), 'see [1].');
-assert.equal(linkCitations('[1, 9] [9][1]', [1]), '[1, 9] [9][\\[1\\]](#cite-1)');
+const render = (source: string, indexes = [1, 2]) =>
+  renderToStaticMarkup(
+    createElement(Markdown, { remarkPlugins: [remarkGfm, remarkCitations(indexes)], children: source }),
+  );
+const cited = (source: string, indexes?: number[]) =>
+  [...render(source, indexes).matchAll(/href="#cite-(\d+)"/g)].map((match) => Number(match[1]));
+
+assert.deepEqual(cited('see [1].'), [1]);
+assert.deepEqual(cited('[1, 2]'), [1, 2]);
+assert.deepEqual(cited('facts [1][2], (see [2])'), [1, 2, 2]);
+assert.deepEqual(cited('**bold**[1] and\n\n- item [2]\n\n| a |\n|---|\n| [1] |'), [1, 2, 1]);
+assert.deepEqual(cited('[9][1]', [1]), [1]);
+assert.deepEqual(cited('[3] [1, 9]', [1]), []);
+assert.deepEqual(cited('see [1].', []), []);
+assert.deepEqual(cited('a[1] arr[1][2] f()[1] x_[2]'), []);
+assert.deepEqual(cited('`a [1]` ``b ` [1]`` ```c [2]```'), []);
+assert.deepEqual(cited('```js\nx [1]\n```\n\n~~~\ny [2]\n~~~\n\n    z [1]\n\n```\nunclosed [2]'), []);
+assert.deepEqual(cited('[1](http://x) [see [2]](http://y)'), []);

@@ -1,7 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { HeaderRow } from './serverValidation';
+import { newHeaderRow, type HeaderRow } from './serverValidation';
 
 interface Props {
   rows: HeaderRow[];
@@ -47,7 +47,7 @@ export function McpHeadersEditor({ rows, onChange }: Props) {
         variant="outline"
         size="sm"
         className="self-start"
-        onClick={() => onChange([...rows, { id: crypto.randomUUID(), key: '', value: '' }])}
+        onClick={() => onChange([...rows, newHeaderRow()])}
       >
         <Plus />
         Add header

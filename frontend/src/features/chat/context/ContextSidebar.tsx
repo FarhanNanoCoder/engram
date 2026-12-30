@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { DOCKED_QUERY } from '@/hooks/usePanel';
 import type { MessageOut } from '@/types/api';
 import { ContextPanel } from './ContextPanel';
 
@@ -13,10 +14,10 @@ interface Props {
 }
 
 export function ContextSidebar({ id, open, onClose, ...panel }: Props) {
-  const narrow = useMediaQuery('(max-width: 1100px)');
+  const docked = useMediaQuery(DOCKED_QUERY);
   const reduced = useReducedMotion();
 
-  if (narrow) {
+  if (!docked) {
     return (
       <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
         <SheetContent id={id} className="w-80 gap-0 overflow-y-auto">

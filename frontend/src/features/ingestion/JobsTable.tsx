@@ -4,6 +4,7 @@ import { MotionRow } from '@/components/MotionRow';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatDate } from '@/lib/format';
 import type { JobOut } from '@/types/api';
 
@@ -43,12 +44,25 @@ export function JobsTable({ jobs, documentNames, retrying, onRetry }: Props) {
               <TableCell className="text-muted-foreground">{formatDate(job.created_at)}</TableCell>
               <TableCell className="text-destructive max-w-72 text-xs whitespace-normal">{job.error_message}</TableCell>
               <TableCell>
-                {job.status === 'FAILED' && (
-                  <Button variant="outline" size="sm" disabled={retrying} onClick={() => onRetry(job.id)}>
-                    <RotateCcw />
-                    Retry
-                  </Button>
-                )}
+                {job.status === 'FAILED' &&
+                  (job.retry_count < job.max_retries ? (
+                    <Button variant="outline" size="sm" disabled={retrying} onClick={() => onRetry(job.id)}>
+                      <RotateCcw />
+                      Retry
+                    </Button>
+                  ) : (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span tabIndex={0} className="inline-block">
+                          <Button variant="outline" size="sm" disabled>
+                            <RotateCcw />
+                            Retry
+                          </Button>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>Retry limit reached — use Reindex</TooltipContent>
+                    </Tooltip>
+                  ))}
               </TableCell>
             </MotionRow>
           ))}

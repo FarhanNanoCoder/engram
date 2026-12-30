@@ -4,28 +4,42 @@ import { OptionSelect } from '@/components/OptionSelect';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useDocuments } from '@/hooks/useDocuments';
+import { cn } from '@/lib/utils';
+import { drafts } from './drafts';
+
+const MAX_LENGTH = 4000;
+const COUNTER_FROM = 3600;
 
 interface Props {
+  draftKey: string;
   disabled: boolean;
   onSend: (message: string, repositoryId?: string) => void;
 }
 
-export function ChatComposer({ disabled, onSend }: Props) {
-  const [message, setMessage] = useState('');
+export function ChatComposer({ draftKey, disabled, onSend }: Props) {
+  const [message, setDraft] = useState(() => drafts.get(draftKey) ?? '');
   const [repositoryId, setRepositoryId] = useState('');
   const { data: documents = [] } = useDocuments();
   const repositories = documents.filter((doc) => doc.source_type === 'github');
 
+  const length = message.trim().length;
+  const tooLong = length > MAX_LENGTH;
+
+  function setMessage(next: string) {
+    drafts.set(draftKey, next);
+    setDraft(next);
+  }
+
   function submit(event?: FormEvent) {
     event?.preventDefault();
     const text = message.trim();
-    if (!text || disabled) return;
+    if (!text || disabled || tooLong) return;
     onSend(text, repositoryId || undefined);
     setMessage('');
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       submit();
     }
@@ -50,15 +64,21 @@ export function ChatComposer({ disabled, onSend }: Props) {
           aria-label="Message"
           placeholder="Ask about your docs and code. Shift+Enter for a new line."
           rows={2}
-          maxLength={4000}
+          aria-invalid={tooLong}
           value={message}
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <Button type="submit" size="icon" aria-label="Send" disabled={disabled || !message.trim()}>
+        <Button type="submit" size="icon" aria-label="Send" disabled={disabled || !length || tooLong}>
           <ArrowUp />
         </Button>
       </div>
+      {length >= COUNTER_FROM && (
+        <p className={cn('text-muted-foreground text-right text-xs tabular-nums', tooLong && 'text-destructive')} role="status">
+          {tooLong && `Message is too long. Shorten it to ${MAX_LENGTH} characters to send. `}
+          {length} / {MAX_LENGTH}
+        </p>
+      )}
     </form>
   );
 }

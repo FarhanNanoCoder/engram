@@ -1,13 +1,12 @@
 import { Sparkles } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useChat } from '@/hooks/useChat';
-import { useContextPanelOpen } from '@/hooks/useContextPanelOpen';
 import { useConversation } from '@/hooks/useConversation';
 import { useModelSelection } from '@/hooks/useModelSelection';
+import { usePanel } from '@/hooks/usePanel';
 import type { ChatRequest } from '@/types/api';
 import { ChatComposer } from './ChatComposer';
 import { ContextSidebar } from './context/ContextSidebar';
@@ -17,26 +16,21 @@ import { ModelPicker } from './ModelPicker';
 
 export function ChatView({ conversationId }: { conversationId?: string }) {
   const conversation = useConversation(conversationId);
-  const chat = useChat();
+  const chat = useChat(conversationId);
   const models = useModelSelection();
-  const navigate = useNavigate();
-  const [panelOpen, togglePanel] = useContextPanelOpen();
+  const panel = usePanel('context');
   const messages = conversation.data?.messages ?? [];
-  const pendingMessage = chat.isPending ? chat.variables.message : null;
+  const pendingMessage = chat.request?.message ?? null;
 
   function send(payload: ChatRequest) {
-    chat.mutate({ ...payload, ...models.selection }, {
-      onSuccess: (response) => {
-        if (!conversationId) navigate(`/chat/${response.conversation_id}`);
-      },
-    });
+    chat.send({ ...payload, ...models.selection });
   }
 
   return (
     <section className="flex min-h-0 min-w-0 flex-col" aria-label="Chat">
       <header className="flex items-center justify-between gap-3 border-b px-4 py-2">
         <h1 className="truncate text-sm font-semibold">{conversation.data?.title ?? 'New chat'}</h1>
-        <ContextToggle open={panelOpen} controls="context-panel" onToggle={togglePanel} />
+        <ContextToggle open={panel.open} controls="context-panel" onToggle={panel.toggle} />
       </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -53,7 +47,12 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
                 Answers are grounded in your indexed documents and repositories, with citations.
               </EmptyState>
             )}
-            <MessageList messages={messages} pendingMessage={pendingMessage} pendingModel={chat.variables?.model} />
+            <MessageList
+              messages={messages}
+              pendingMessage={pendingMessage}
+              thinking={chat.isPending}
+              pendingModel={chat.request?.model}
+            />
           </div>
           <div className="flex flex-col gap-2 px-4 pt-2 pb-4">
             <ErrorBanner error={chat.error}>
@@ -61,13 +60,14 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
                 variant="outline"
                 size="sm"
                 disabled={models.blocked}
-                onClick={() => chat.variables && send(chat.variables)}
+                onClick={() => chat.request && send(chat.request)}
               >
                 Retry
               </Button>
             </ErrorBanner>
             <ModelPicker {...models} />
             <ChatComposer
+              draftKey={conversationId ?? 'new'}
               disabled={chat.isPending || models.blocked}
               onSend={(message, repository_id) => send({ conversation_id: conversationId, message, repository_id })}
             />
@@ -75,8 +75,8 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
         </div>
         <ContextSidebar
           id="context-panel"
-          open={panelOpen}
-          onClose={togglePanel}
+          open={panel.open}
+          onClose={panel.close}
           messages={messages}
           contextLength={
             models.current?.provider.models.find((model) => model.id === models.current?.model)?.context_length ??

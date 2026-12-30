@@ -1,6 +1,6 @@
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { CITATION_PREFIX, linkCitations } from './citations';
+import { CITATION_PREFIX, remarkCitations } from './citations';
 
 interface Props {
   content: string;
@@ -12,7 +12,7 @@ export function AnswerMarkdown({ content, citationIndexes, onCite }: Props) {
   return (
     <div className="markdown">
       <Markdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkCitations(citationIndexes)]}
         components={{
           a: ({ href, children }) => {
             if (!href?.startsWith(CITATION_PREFIX)) {
@@ -37,7 +37,7 @@ export function AnswerMarkdown({ content, citationIndexes, onCite }: Props) {
           img: ({ alt }) => <span>{alt}</span>,
         }}
       >
-        {linkCitations(content, citationIndexes)}
+        {content}
       </Markdown>
     </div>
   );

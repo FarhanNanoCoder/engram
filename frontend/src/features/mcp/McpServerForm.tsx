@@ -10,7 +10,7 @@ import { useCreateMcpServer } from '@/hooks/useCreateMcpServer';
 import { useUpdateMcpServer } from '@/hooks/useUpdateMcpServer';
 import type { McpServerOut, McpTransport } from '@/types/api';
 import { McpHeadersEditor } from './McpHeadersEditor';
-import { validateServer, type HeaderRow } from './serverValidation';
+import { newHeaderRow, originChanged, validateServer, type HeaderRow } from './serverValidation';
 
 const TRANSPORTS = [
   { value: 'streamable_http', label: 'Streamable HTTP' },
@@ -30,6 +30,13 @@ export function McpServerForm({ server, onDone }: { server?: McpServerOut; onDon
   const [invalid, setInvalid] = useState<Error | null>(null);
   const pending = create.isPending || update.isPending;
 
+  const droppingHeaders = !!server?.header_names.length && originChanged(server.url, url);
+
+  function changeUrl(next: string) {
+    setUrl(next);
+    if (server && !rows.length && originChanged(server.url, next)) setRows(server.header_names.map((header) => newHeaderRow(header)));
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     event.stopPropagation();
@@ -38,9 +45,9 @@ export function McpServerForm({ server, onDone }: { server?: McpServerOut; onDon
     setInvalid(problem ? new Error(problem) : null);
     if (problem) return;
 
-    const filled = rows.filter((row) => row.key.trim());
+    const filled = rows.filter((row) => row.key.trim() && row.value.trim());
     const headers = filled.length
-      ? Object.fromEntries(filled.map((row) => [row.key.trim(), row.value]))
+      ? Object.fromEntries(filled.map((row) => [row.key.trim(), row.value.trim()]))
       : clearHeaders
         ? {}
         : undefined;
@@ -60,8 +67,13 @@ export function McpServerForm({ server, onDone }: { server?: McpServerOut; onDon
           spellCheck={false}
           className="font-mono"
           value={url}
-          onChange={(event) => setUrl(event.target.value)}
+          onChange={(event) => changeUrl(event.target.value)}
         />
+        {droppingHeaders && (
+          <p className="bg-destructive/10 text-destructive rounded-md p-2 text-xs" role="alert">
+            Stored headers will be removed because the URL host changed — enter them again if needed
+          </p>
+        )}
         <OptionSelect
           label="Transport"
           value={transport}

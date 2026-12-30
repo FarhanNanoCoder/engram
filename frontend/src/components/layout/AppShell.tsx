@@ -2,11 +2,13 @@ import { motion } from 'motion/react';
 import { Suspense, type ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { PageSkeleton } from '@/components/PageSkeleton';
 import { AppSidebar } from './AppSidebar';
 
 export function AppShell({ rightSlot }: { rightSlot?: ReactNode }) {
-  const section = useLocation().pathname.split('/')[1] || 'chat';
+  const { pathname } = useLocation();
+  const section = pathname.split('/')[1] || 'chat';
 
   return (
     <SidebarProvider
@@ -25,9 +27,11 @@ export function AppShell({ rightSlot }: { rightSlot?: ReactNode }) {
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
         >
-          <Suspense fallback={<PageSkeleton />}>
-            <Outlet />
-          </Suspense>
+          <ErrorBoundary resetKey={pathname}>
+            <Suspense fallback={<PageSkeleton />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </motion.div>
       </SidebarInset>
       {rightSlot}

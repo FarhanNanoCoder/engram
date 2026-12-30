@@ -3,12 +3,15 @@ import { formatScore } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Source } from '@/types/api';
 
-export function SourceCard({ source, active }: { source: Source; active: boolean }) {
+export function SourceCard({ source, activation }: { source: Source; activation: number }) {
+  const active = activation > 0;
   const ref = useRef<HTMLLIElement>(null);
 
   useEffect(() => {
-    if (active) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [active]);
+    if (!activation) return;
+    ref.current?.querySelector('details')?.setAttribute('open', '');
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [activation]);
 
   return (
     <li

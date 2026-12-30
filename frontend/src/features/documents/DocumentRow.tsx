@@ -1,4 +1,4 @@
-import { Ellipsis, RefreshCw, Trash2 } from 'lucide-react';
+import { Ellipsis, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MotionRow } from '@/components/MotionRow';
@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { TableCell } from '@/components/ui/table';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatDate } from '@/lib/format';
 import type { DocumentOut } from '@/types/api';
 
@@ -36,6 +37,20 @@ export function DocumentRow({ document, busy, onReindex, onDelete }: Props) {
       </TableCell>
       <TableCell>
         <StatusBadge status={document.status} />
+        {document.meta.truncated && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Badge tabIndex={0} variant="outline" className="ml-1 border-amber-500/50 text-amber-700 dark:text-amber-400">
+                <TriangleAlert aria-hidden="true" />
+                Truncated
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">
+              File limit reached: {document.meta.files_indexed ?? 'some'} of {document.meta.files_total ?? 'all'} files
+              indexed.
+            </TooltipContent>
+          </Tooltip>
+        )}
         {document.error_message && (
           <div className="text-destructive mt-1 max-w-64 text-xs whitespace-normal">{document.error_message}</div>
         )}

@@ -1,15 +1,15 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect } from 'react';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
-import { useMcpPanelOpen } from '@/hooks/useMcpPanelOpen';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { DOCKED_QUERY, usePanel } from '@/hooks/usePanel';
 import { McpPanel } from './McpPanel';
 
 const WIDTH = 340;
 
 export function McpSidebar() {
-  const { open, toggle, close } = useMcpPanelOpen();
-  const narrow = useMediaQuery('(max-width: 1279px)');
+  const { open, toggle, close } = usePanel('mcp');
+  const docked = useMediaQuery(DOCKED_QUERY);
   const reduced = useReducedMotion();
 
   useEffect(() => {
@@ -23,7 +23,7 @@ export function McpSidebar() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [toggle]);
 
-  if (narrow) {
+  if (!docked) {
     return (
       <Sheet open={open} onOpenChange={(next) => !next && close()}>
         <SheetContent id="mcp-panel" showCloseButton={false} className="w-[340px] max-w-full gap-0">

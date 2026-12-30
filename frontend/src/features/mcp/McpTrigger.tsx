@@ -1,10 +1,10 @@
 import { Plug } from 'lucide-react';
 import { SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/sidebar';
-import { useMcpPanelOpen } from '@/hooks/useMcpPanelOpen';
 import { useMcpServers } from '@/hooks/useMcpServers';
+import { usePanel } from '@/hooks/usePanel';
 
 export function McpTrigger() {
-  const { open, toggle } = useMcpPanelOpen();
+  const { open, toggle } = usePanel('mcp');
   const { setOpenMobile } = useSidebar();
   const connected = useMcpServers().data?.filter((server) => server.enabled && server.status === 'connected').length;
 

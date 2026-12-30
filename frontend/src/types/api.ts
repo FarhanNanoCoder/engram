@@ -33,7 +33,7 @@ export interface DocumentOut {
   status: DocumentStatus;
   chunk_count: number;
   error_message: string | null;
-  meta: Record<string, unknown>;
+  meta: Record<string, unknown> & { truncated?: boolean; files_indexed?: number; files_total?: number };
   created_at: string;
   updated_at: string;
   ingested_at: string | null;

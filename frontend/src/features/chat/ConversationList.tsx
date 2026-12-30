@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useConversations } from '@/hooks/useConversations';
 import { ConversationItem } from './ConversationItem';
 
-export function ConversationList({ activeId }: { activeId?: string }) {
+export function ConversationList() {
   const { data = [], error } = useConversations();
 
   return (
@@ -31,7 +31,7 @@ export function ConversationList({ activeId }: { activeId?: string }) {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -8 }}
             >
-              <ConversationItem conversation={conversation} active={conversation.id === activeId} />
+              <ConversationItem conversation={conversation} />
             </motion.li>
           ))}
         </AnimatePresence>
