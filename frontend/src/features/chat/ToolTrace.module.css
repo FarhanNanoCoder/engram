@@ -1,0 +1,13 @@
+.trace summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.status {
+  color: var(--success);
+}
+
+.failed {
+  color: var(--danger);
+}

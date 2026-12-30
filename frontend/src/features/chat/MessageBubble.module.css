@@ -1,0 +1,21 @@
+.user,
+.assistant {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+}
+
+.user {
+  align-self: flex-end;
+  max-width: 80%;
+  background: var(--accent-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
