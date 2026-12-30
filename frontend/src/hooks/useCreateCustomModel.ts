@@ -3,13 +3,13 @@ import { toast } from 'sonner';
 import { createCustomModel } from '../api/customModels';
 import { useInvalidateCustomModels } from './useInvalidateCustomModels';
 
-// No error toast: the add form shows the server's message inline.
+// No error toast here: callers show the server's message where the user is looking.
 export function useCreateCustomModel() {
   const invalidate = useInvalidateCustomModels();
   return useMutation({
     mutationFn: createCustomModel,
-    onSuccess: () => {
-      toast.success('Model added.');
+    onSuccess: (model) => {
+      toast.success(model.status === 'pulling' ? 'Download started.' : 'Model added.');
       return invalidate();
     },
   });

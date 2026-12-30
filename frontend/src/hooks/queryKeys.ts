@@ -6,6 +6,8 @@ export const queryKeys = {
   health: ['health'] as const,
   models: ['models'] as const,
   customModels: ['custom-models'] as const,
+  modelCatalog: ['model-catalog'] as const,
+  ollamaInspect: ['ollama-inspect'] as const,
   providerCredentials: ['provider-credentials'] as const,
   mcpServers: ['mcp-servers'] as const,
 };

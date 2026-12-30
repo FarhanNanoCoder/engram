@@ -7,5 +7,6 @@ export function useInvalidateCustomModels() {
     Promise.all([
       client.invalidateQueries({ queryKey: queryKeys.customModels }),
       client.invalidateQueries({ queryKey: queryKeys.models }),
+      client.invalidateQueries({ queryKey: queryKeys.modelCatalog }),
     ]);
 }

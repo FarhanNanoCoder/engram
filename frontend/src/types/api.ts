@@ -95,7 +95,7 @@ export interface ModelInfo {
 
 export interface CustomModelOut {
   id: string;
-  provider: 'openrouter';
+  provider: ProviderId;
   model_id: string;
   display_name: string | null;
   context_length: number | null;
@@ -103,6 +103,38 @@ export interface CustomModelOut {
   supports_reasoning: boolean | null;
   free: boolean;
   created_at: string;
+  status: 'ready' | 'pulling' | 'error';
+  pull_progress: number | null;
+  pull_error: string | null;
+  size_bytes: number | null;
+  parameters: string | null;
+  quantization: string | null;
+}
+
+export interface CatalogModelOut {
+  id: string;
+  name: string;
+  description: string;
+  context_length: number | null;
+  supports_tools: boolean;
+  supports_reasoning: boolean;
+  free: boolean;
+  added: boolean;
+}
+
+export interface OllamaModelInfo {
+  name: string;
+  installed: boolean;
+  available: boolean;
+  size_bytes: number | null;
+  parameters: string | null;
+  quantization: string | null;
+  family: string | null;
+  context_length: number | null;
+  capabilities: string[] | null;
+  fit: 'good' | 'tight' | 'too_large' | 'unknown';
+  fit_reason: string;
+  host_memory_gb: number | null;
 }
 
 export interface ModelProvider {
@@ -117,6 +149,7 @@ export interface ModelProvider {
 export interface ModelsResponse {
   default_provider: ProviderId;
   providers: ModelProvider[];
+  embedding_model?: string;
 }
 
 export interface ChatRequest {

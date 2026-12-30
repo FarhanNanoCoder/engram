@@ -912,8 +912,12 @@ messages without a trace are built from `tool_executions`.
 
 ### Behaviour worth knowing
 
-- **Custom models** are managed on the Settings page (`features/settings/CustomModelsCard`). The model
-  picker lists them first, under "Your models".
+- **Settings** has two sections: `LocalSection` (add an Ollama model by name: inspect card with size,
+  parameters, quantization and device fit, then Add or Download & add with live progress) and
+  `OpenRouterSection` (one API key row with Replace/Remove, then models added from a searchable catalog
+  or an exact id with "Did you mean" suggestions).
+- **Model picker** in chat is a searchable combobox (`chat/ModelCombobox.tsx`): "Your models" first,
+  then Free / Paid for OpenRouter or Installed for local models.
 - **Stop** is a button in the composer, or Esc. Reloading or closing the tab also stops the turn.
 - **New chats** get their URL as soon as `start` arrives. Drafts are kept per thread (`chat/drafts.ts`).
 - **Composer**: a counter appears from 3600 characters. Send is disabled above 4000; text is never cut.

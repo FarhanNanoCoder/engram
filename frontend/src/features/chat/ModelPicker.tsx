@@ -6,14 +6,17 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { useModelSelection } from '@/hooks/useModelSelection';
 import { useProviderCredentials } from '@/hooks/useProviderCredentials';
 import type { ModelProvider, ProviderId } from '@/types/api';
-import { ModelOptions } from './ModelOptions';
+import { ModelCombobox } from './ModelCombobox';
 
 function emptyHint(provider: ModelProvider) {
   if (!provider.available || provider.models.length) return null;
   if (provider.id !== 'ollama') return `No ${provider.label} models available.`;
   return (
     <>
-      No local models — run <code className="font-mono">ollama pull {provider.default_model}</code>
+      No local models yet —{' '}
+      <Link to="/settings" className="text-link underline underline-offset-4">
+        add one in Settings
+      </Link>
     </>
   );
 }
@@ -55,14 +58,13 @@ export function ModelPicker({ catalog, current, setProvider, setModel }: ReturnT
             ))}
           </SelectContent>
         </Select>
-        <Select value={model ?? ''} disabled={!model} onValueChange={setModel}>
-          <SelectTrigger size="sm" aria-label="Model" className="max-w-full min-w-0">
-            <SelectValue placeholder="No models" />
-          </SelectTrigger>
-          <SelectContent className="max-h-80">
-            <ModelOptions provider={provider} />
-          </SelectContent>
-        </Select>
+        <ModelCombobox
+          key={provider.id}
+          provider={provider}
+          value={model}
+          onChange={setModel}
+          onOpen={() => void catalog.refetch()}
+        />
       </div>
       {unavailable.map((item) => (
         <p key={item.id}>

@@ -12,11 +12,11 @@ const TONES: Record<string, string> = {
   PROCESSING: ACTIVE,
   RUNNING: ACTIVE,
   FAILED: DANGER,
-  'Configured (saved)': SUCCESS,
-  'Configured (env)': SUCCESS,
-  'Not configured': WARNING,
-  Available: SUCCESS,
-  Unavailable: DANGER,
+  Connected: SUCCESS,
+  Running: SUCCESS,
+  'Not set up': WARNING,
+  Unreachable: DANGER,
+  'Not reachable': DANGER,
 };
 
 export function StatusBadge({ status }: { status: string }) {

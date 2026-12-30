@@ -15,3 +15,9 @@ export function formatRelative(value: string) {
   if (Math.abs(seconds) < 86400) return relative.format(Math.round(seconds / 3600), 'hour');
   return relative.format(Math.round(seconds / 86400), 'day');
 }
+
+const compact = new Intl.NumberFormat('en', { notation: 'compact' });
+
+export const formatContext = (tokens: number) => `${compact.format(tokens)} ctx`;
+
+export const formatGigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;

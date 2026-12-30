@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "test": "node --experimental-strip-types src/features/chat/citations.test.ts && node --experimental-strip-types src/features/chat/modelSelection.test.ts && node --experimental-strip-types src/features/chat/context/contextStats.test.ts && node --experimental-strip-types src/features/mcp/serverValidation.test.ts && node --experimental-strip-types src/api/sse.test.ts && node --experimental-strip-types src/features/chat/stream/turnReducer.test.ts"
+    "test": "node --experimental-strip-types src/features/chat/citations.test.ts && node --experimental-strip-types src/features/chat/modelSelection.test.ts && node --experimental-strip-types src/features/chat/context/contextStats.test.ts && node --experimental-strip-types src/features/mcp/serverValidation.test.ts && node --experimental-strip-types src/api/sse.test.ts && node --experimental-strip-types src/features/chat/stream/turnReducer.test.ts && node --experimental-strip-types src/features/settings/modelSuggestions.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^6.0.1",
@@ -18,6 +18,7 @@
     "@tanstack/react-query": "^5.109.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
     "lucide-react": "^1.97.0",
     "motion": "^15.0.3",
     "radix-ui": "^1.10.1",
