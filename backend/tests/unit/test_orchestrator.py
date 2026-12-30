@@ -1,0 +1,107 @@
+from types import SimpleNamespace
+from uuid import uuid4
+
+from langchain_core.messages import AIMessage
+
+from app.agents import orchestrator as module
+from app.agents.agent_loop import AgentLoop
+from app.agents.tools.factory import build_registry
+from app.schemas.chat import ChatRequest
+from app.schemas.search import SearchResult
+
+HIT = SearchResult(
+    chunk_id=uuid4(),
+    document_id=uuid4(),
+    document_name="auth.md",
+    source_type="markdown",
+    file_path="auth.md",
+    start_line=1,
+    end_line=3,
+    chunk_type="section",
+    content="Tokens expire after 15 minutes.",
+    score=0.8,
+)
+
+
+class FakeLLM:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    def bind_tools(self, _):
+        return self
+
+    async def ainvoke(self, messages):
+        return self.replies.pop(0)
+
+
+class FakeRetrieval:
+    async def search(self, query, filters=None):
+        return [HIT]
+
+
+class FakeSession:
+    async def commit(self):
+        pass
+
+
+def fake_repositories(monkeypatch) -> list:
+    saved = []
+
+    class Conversations:
+        def __init__(self, _):
+            pass
+
+        async def create(self, title, user_id):
+            return SimpleNamespace(id=uuid4(), title=title)
+
+        async def touch(self, conversation, title=None):
+            pass
+
+    class Messages(Conversations):
+        async def add(self, conversation_id, role, content, meta=None):
+            saved.append((role, content))
+            return SimpleNamespace(id=uuid4())
+
+    class Executions(Conversations):
+        async def add(self, conversation_id, tool_name, *args, **kwargs):
+            saved.append((tool_name, kwargs["message_id"] is not None))
+
+    async def no_history(*_):
+        return []
+
+    monkeypatch.setattr(module, "ConversationRepository", Conversations)
+    monkeypatch.setattr(module, "MessageRepository", Messages)
+    monkeypatch.setattr(module, "ToolExecutionRepository", Executions)
+    monkeypatch.setattr(module, "load_history", no_history)
+    return saved
+
+
+def tool_call(name, args, call_id):
+    return {"name": name, "args": args, "id": call_id}
+
+
+async def test_tool_loop_cites_and_persists(monkeypatch):
+    saved = fake_repositories(monkeypatch)
+    llm = FakeLLM(
+        AIMessage(
+            "",
+            tool_calls=[
+                tool_call("search_documentation", {"query": "token"}, "1"),
+                tool_call("run_shell", {}, "2"),
+            ],
+            usage_metadata={"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
+        ),
+        AIMessage("15 minutes [1]."),
+    )
+    loop = AgentLoop(llm, build_registry(llm, FakeRetrieval(), None))
+
+    response = await module.ChatOrchestrator(loop).chat(
+        FakeSession(), ChatRequest(message="How long do tokens live?")
+    )
+
+    assert response.answer == "15 minutes [1]."
+    assert [s.index for s in response.sources] == [1]
+    assert [e.status for e in response.tool_executions] == ["completed", "failed"]
+    assert (response.metadata.iterations, response.metadata.prompt_tokens) == (2, 5)
+    assert [s[0] for s in saved] == ["user", "assistant", "search_documentation", "run_shell"]
+    assert saved[-1][1]

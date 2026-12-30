@@ -1,0 +1,24 @@
+Meridian Deployment Runbook
+
+Releasing
+Every merge to main builds a container image tagged with the commit SHA. Deployments are started
+from the release pipeline and roll out to the staging cluster first. Production requires one
+approval from the on-call engineer.
+
+Canary rollout
+Production releases begin as a canary serving 5 percent of traffic for 15 minutes. The pipeline
+promotes the release automatically if the error rate stays below 1 percent and p99 latency stays
+below 800 milliseconds. Otherwise it rolls back.
+
+Rollback
+Run "meridianctl rollback <service>" to redeploy the previous image. Database migrations are not
+rolled back automatically, so every migration must be backward compatible with the previous
+release (expand, then contract).
+
+Incidents
+Page the on-call engineer through PagerDuty. Declare an incident in the #incidents channel and
+assign an incident commander. Write a blameless postmortem within three business days.
+
+Database backups
+PostgreSQL is backed up nightly with point in time recovery enabled for seven days. Restores are
+rehearsed every quarter.

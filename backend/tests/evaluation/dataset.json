@@ -1,0 +1,22 @@
+[
+  {"question": "How does a user log in?", "expected_documents": ["auth-service.md"]},
+  {"question": "How long is an access token valid?", "expected_documents": ["auth-service.md"]},
+  {"question": "What happens when a revoked refresh token is reused?", "expected_documents": ["auth-service.md"]},
+  {"question": "How are passwords hashed?", "expected_documents": ["auth-service.md"]},
+  {"question": "How is the JWT signature verified?", "expected_documents": ["token-validation.md"]},
+  {"question": "How often are signing keys rotated?", "expected_documents": ["token-validation.md"]},
+  {"question": "When does a service return 403 instead of 401?", "expected_documents": ["token-validation.md"]},
+  {"question": "Where are analytics events written after enrichment?", "expected_documents": ["ingestion-architecture.md"]},
+  {"question": "What happens to events that fail validation?", "expected_documents": ["ingestion-architecture.md"]},
+  {"question": "How are duplicate events handled?", "expected_documents": ["ingestion-architecture.md"]},
+  {"question": "How is a cache stampede prevented?", "expected_documents": ["caching-strategy.md"]},
+  {"question": "How long are feature flags cached?", "expected_documents": ["caching-strategy.md"]},
+  {"question": "How does pagination work in list endpoints?", "expected_documents": ["api-guidelines.md"]},
+  {"question": "How long is an idempotency key remembered?", "expected_documents": ["api-guidelines.md"]},
+  {"question": "How does the rate limiter refill tokens?", "expected_documents": ["rate_limiter.py"]},
+  {"question": "What happens to rate limiting if Redis is down?", "expected_documents": ["rate_limiter.py"]},
+  {"question": "How do I roll back a production release?", "expected_documents": ["deployment-runbook.txt"]},
+  {"question": "What are the canary promotion criteria?", "expected_documents": ["deployment-runbook.txt"]},
+  {"question": "Which function looks up a user by email?", "expected_documents": ["user_repository.py", "auth-service.md"]},
+  {"question": "How are failed login attempts counted and accounts locked?", "expected_documents": ["user_repository.py", "auth-service.md"]}
+]
