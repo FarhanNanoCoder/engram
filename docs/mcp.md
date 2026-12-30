@@ -1,0 +1,39 @@
+# Remote MCP servers
+
+Engram can connect to remote [Model Context Protocol](https://modelcontextprotocol.io) servers. Their tools are offered to the chat agent next to the built-in tools.
+
+## Behaviour
+
+- Transports: `streamable_http` (default) and `sse` (legacy). Remote only — no stdio, nothing is spawned locally.
+- Adding or refreshing a server connects, runs `initialize` + `tools/list`, and caches the tool list in PostgreSQL. Chat turns use the cache to bind tools; a connection is opened only when the model calls one of that server's tools.
+- Only **enabled** servers with status `connected` contribute tools. Individual tools can be disabled per server.
+- Tool names exposed to the LLM: `mcp_<server_slug>_<tool>`, sanitized to `[a-zA-Z0-9_-]`, max 64 chars, unique. The description is prefixed with `[MCP: <server name>]`.
+- Arguments must be a JSON object; schema validation is left to the MCP server. Result: text content joined, truncated to `MCP_MAX_RESULT_CHARS`, returned to the model as untrusted output (same rule as retrieved documents). Non-text content is summarized as `[<type> content omitted]`. `isError` results and transport failures become a failed tool execution, not a failed chat.
+- Calls time out after `MCP_TIMEOUT_SECONDS`. Each call is persisted in `tool_executions` like built-in tools.
+- Headers (e.g. `Authorization: Bearer …`) are stored encrypted with the same Fernet key as provider credentials. The API returns header names only, never values.
+- URL must be `http` or `https`. Single-user MVP: the backend will reach whatever URL the user enters (no SSRF allowlist yet).
+
+## Data
+
+Table `mcp_servers`: `id` (uuid), `name` (unique, 1..40), `url`, `transport`, `headers_encrypted` (text, nullable), `enabled` (bool, default true), `disabled_tools` (jsonb list), `tools` (jsonb list of `{name, description, input_schema}`), `status` (`unknown` | `connected` | `error`), `last_error`, `last_checked_at`, `created_at`, `updated_at`. Migration `0003_mcp_servers`.
+
+Settings: `MCP_TIMEOUT_SECONDS=30`, `MCP_MAX_RESULT_CHARS=8000`.
+
+## API (`/api/v1`)
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/mcp/servers` | | `McpServerOut[]` |
+| POST | `/mcp/servers` | `McpServerCreate` | 201 `McpServerOut` (connects immediately; saved even if the connection fails, with `status: error`) |
+| PATCH | `/mcp/servers/{id}` | `McpServerUpdate` | `McpServerOut` (reconnects if url/transport/headers changed) |
+| DELETE | `/mcp/servers/{id}` | | 204 |
+| POST | `/mcp/servers/{id}/refresh` | | `McpServerOut` |
+
+```
+McpServerCreate { name: str, url: str, transport: "streamable_http"|"sse" = "streamable_http", headers: {str: str} = {}, enabled: bool = true }
+McpServerUpdate { name?, url?, transport?, headers?: {str: str} (replaces all when present), enabled?: bool, disabled_tools?: str[] }
+McpToolOut      { name, description, input_schema: object, enabled: bool, exposed_name: str }
+McpServerOut    { id, name, url, transport, enabled, status, last_error, last_checked_at, header_names: str[], tools: McpToolOut[], created_at, updated_at }
+```
+
+Duplicate name → 409. Invalid URL → 422.
