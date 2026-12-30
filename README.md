@@ -41,6 +41,7 @@ To use OpenRouter, add your key on the Settings page (or set `OPENROUTER_API_KEY
 ## Docs
 
 - [Architecture](docs/architecture.md): start here
+- [Pipeline](docs/pipeline.md): how a file is indexed and a question is answered, step by step
 - [Model providers](docs/model-providers.md)
 - [MCP servers](docs/mcp.md)
 - [PRD](docs/prd.md)
