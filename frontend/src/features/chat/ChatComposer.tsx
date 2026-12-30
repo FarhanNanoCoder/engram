@@ -14,13 +14,14 @@ interface Props {
   draftKey: string;
   disabled: boolean;
   streaming: boolean;
+  repositoryId: string;
+  onRepositoryChange: (repositoryId: string) => void;
   onStop: () => void;
-  onSend: (message: string, repositoryId?: string) => void;
+  onSend: (message: string) => void;
 }
 
-export function ChatComposer({ draftKey, disabled, streaming, onStop, onSend }: Props) {
+export function ChatComposer({ draftKey, disabled, streaming, repositoryId, onRepositoryChange, onStop, onSend }: Props) {
   const [message, setDraft] = useState(() => drafts.get(draftKey) ?? '');
-  const [repositoryId, setRepositoryId] = useState('');
   const { data: documents = [] } = useDocuments();
   const repositories = documents.filter((doc) => doc.source_type === 'github');
 
@@ -46,7 +47,7 @@ export function ChatComposer({ draftKey, disabled, streaming, onStop, onSend }: 
     event?.preventDefault();
     const text = message.trim();
     if (!text || disabled || streaming || tooLong) return;
-    onSend(text, repositoryId || undefined);
+    onSend(text);
     setMessage('');
   }
 
@@ -63,7 +64,7 @@ export function ChatComposer({ draftKey, disabled, streaming, onStop, onSend }: 
         <OptionSelect
           label="Repository scope"
           value={repositoryId}
-          onChange={setRepositoryId}
+          onChange={onRepositoryChange}
           options={[
             { value: '', label: 'All knowledge' },
             ...repositories.map((repo) => ({ value: repo.id, label: repo.name })),

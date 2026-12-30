@@ -1,4 +1,5 @@
 import { Sparkles } from 'lucide-react';
+import { useState } from 'react';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { Button } from '@/components/ui/button';
@@ -23,14 +24,25 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
   const panel = usePanel('context');
   const saved = conversation.data?.messages ?? [];
   const { turn, isStreaming } = chat;
+  const [repositoryId, setRepositoryId] = useState('');
+  const turnStreaming = turn?.status === 'streaming';
   const messages = turn ? [...saved.slice(0, turn.baseCount), ...turnMessages(turn)] : saved;
   // A bubble with nothing to show yet would be an empty box after a failed request.
   if (turn?.status === 'error' && !turn.answer && !turn.trace.length) messages.pop();
-  const waiting = turn && isStreaming ? (turn.request.model ? `Thinking with ${turn.request.model}…` : 'Engram is thinking') : undefined;
+  const waiting = turnStreaming ? (turn.request.model ? `Thinking with ${turn.request.model}…` : 'Engram is thinking') : undefined;
   const failure = turn?.error ? new ApiError(turn.error.status, turn.error.detail) : null;
 
   function send(payload: ChatRequest) {
     chat.send({ ...payload, ...models.selection });
+  }
+
+  function retry(messageId: string) {
+    chat.send({
+      conversation_id: conversationId,
+      retry_message_id: messageId,
+      repository_id: repositoryId || undefined,
+      ...models.selection,
+    });
   }
 
   return (
@@ -54,14 +66,21 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
                 Answers are grounded in your indexed documents and repositories, with citations.
               </EmptyState>
             )}
-            <MessageList messages={messages} waiting={waiting} />
+            <MessageList
+              messages={messages}
+              waiting={waiting}
+              conversationId={conversationId}
+              retryingId={chat.retryingId}
+              retryDisabled={isStreaming || models.blocked}
+              onRetry={retry}
+            />
           </div>
           <div className="flex flex-col gap-2 px-4 pt-2 pb-4">
             <ErrorBanner error={failure}>
               <Button
                 variant="outline"
                 size="sm"
-                disabled={models.blocked}
+                disabled={models.blocked || isStreaming}
                 onClick={() => turn && send({ ...turn.request, conversation_id: turn.conversationId })}
               >
                 Retry
@@ -73,7 +92,11 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
               disabled={models.blocked}
               streaming={isStreaming}
               onStop={chat.stop}
-              onSend={(message, repository_id) => send({ conversation_id: conversationId, message, repository_id })}
+              repositoryId={repositoryId}
+              onRepositoryChange={setRepositoryId}
+              onSend={(message) =>
+                send({ conversation_id: conversationId, message, repository_id: repositoryId || undefined })
+              }
             />
           </div>
         </div>
@@ -82,7 +105,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
           open={panel.open}
           onClose={panel.close}
           // The answer still streaming has no usage yet; keep showing the last finished turn.
-          messages={messages.filter((message) => message.role === 'user' || !isStreaming || message.id !== 'pending-assistant')}
+          messages={messages.filter((message) => message.role === 'user' || !turnStreaming || message.id !== 'pending-assistant')}
           contextLength={
             models.current?.provider.models.find((model) => model.id === models.current?.model)?.context_length ??
             null

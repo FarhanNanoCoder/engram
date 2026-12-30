@@ -5,9 +5,13 @@ import { ApiError } from '../../../api/client';
 import { getConversation } from '../../../api/conversations';
 import { queryKeys } from '../../../hooks/queryKeys';
 import type { ChatRequest, ConversationDetail, StreamEvent } from '../../../types/api';
-import { applyEvent, endTurn, newTurn, turnMessages, type Turn } from './turnReducer';
+import { applyEvent, endTurn, newTurn, replaceRetried, turnMessages, type Turn } from './turnReducer';
 
 export const NEW_CHAT = 'new';
+
+/** A retry runs beside its thread's turn, so it is keyed by the message it regenerates. */
+export const turnKey = (conversationId: string | undefined, retryId?: string) =>
+  retryId ? `${conversationId}:${retryId}` : (conversationId ?? NEW_CHAT);
 
 interface Deps {
   client: QueryClient;
@@ -46,6 +50,17 @@ export function useTurn(key: string) {
   return useSyncExternalStore(subscribe, () => entries.get(key)?.turn);
 }
 
+/** The message being regenerated in this thread right now, if any. */
+export function useRetryingId(conversationId: string | undefined) {
+  return useSyncExternalStore(subscribe, () => {
+    for (const { turn } of entries.values()) {
+      if (turn.status === 'streaming' && turn.conversationId === conversationId && turn.request.retry_message_id) {
+        return turn.request.retry_message_id;
+      }
+    }
+  });
+}
+
 const keyOf = (entry: Entry) => [...entries].find(([, value]) => value === entry)?.[0];
 
 function remove(entry: Entry) {
@@ -56,8 +71,9 @@ function remove(entry: Entry) {
 }
 
 export function startTurn(request: ChatRequest, deps: Deps) {
-  const key = request.conversation_id ?? NEW_CHAT;
-  const cached = deps.client.getQueryData<ConversationDetail>(queryKeys.conversation(key));
+  const thread = request.conversation_id ?? NEW_CHAT;
+  const key = turnKey(request.conversation_id, request.retry_message_id);
+  const cached = deps.client.getQueryData<ConversationDetail>(queryKeys.conversation(thread));
   const entry: Entry = {
     turn: newTurn(request, key === NEW_CHAT ? 0 : cached?.messages.length),
     controller: new AbortController(),
@@ -113,13 +129,16 @@ async function save(entry: Entry) {
     const now = new Date().toISOString();
     const conversation = old ?? {
       id,
-      title: turn.request.message.slice(0, 60),
+      title: turn.request.message?.slice(0, 60) ?? null,
       created_at: now,
       updated_at: now,
       messages: [],
       tool_executions: [],
     };
-    return { ...conversation, messages: [...conversation.messages.slice(0, turn.baseCount), ...turnMessages(turn)] };
+    const messages = turn.request.retry_message_id
+      ? replaceRetried(conversation.messages, turn)
+      : [...conversation.messages.slice(0, turn.baseCount), ...turnMessages(turn)];
+    return { ...conversation, messages };
   });
   // After the cache has notified its observers, so the bubble never blinks out.
   await new Promise((resolve) => setTimeout(resolve));
@@ -138,9 +157,20 @@ export function stopTurn(key: string) {
   if (entry?.turn.status !== 'streaming') return;
   entry.controller.abort();
   entry.turn = endTurn(entry.turn, 'stopped', Date.now());
+  if (entry.turn.request.retry_message_id) return void stopRetry(entry);
   changed();
   if (entry.turn.started) void syncStopped(entry);
   else refetchUnstarted(entry);
+}
+
+// The server replaces the original only if the stopped retry had answer text.
+async function stopRetry(entry: Entry) {
+  const { turn, deps } = entry;
+  if (turn.answer) await save(entry);
+  else remove(entry);
+  const queryKey = queryKeys.conversation(turn.conversationId!);
+  // Twice: the server saves only once it notices the disconnect.
+  for (const delay of [1500, 5000]) setTimeout(() => void deps.client.invalidateQueries({ queryKey }), delay);
 }
 
 // `start` may have been sent and the turn saved without it reaching us. The delay lets the server notice the disconnect.
@@ -185,9 +215,11 @@ async function forgetIfDeleted(entry: Entry) {
   void entry.deps.client.invalidateQueries({ queryKey: queryKeys.conversations });
 }
 
-export function discardTurn(key: string) {
-  const entry = entries.get(key);
-  if (!entry) return;
-  entry.controller.abort();
-  remove(entry);
+/** Drops a thread's live turn and any retries in it. */
+export function discardTurn(conversationId: string) {
+  for (const [key, entry] of entries) {
+    if (key !== conversationId && !key.startsWith(`${conversationId}:`)) continue;
+    entry.controller.abort();
+    remove(entry);
+  }
 }

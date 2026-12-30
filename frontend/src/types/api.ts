@@ -154,7 +154,10 @@ export interface ModelsResponse {
 
 export interface ChatRequest {
   conversation_id?: string;
-  message: string;
+  /** Omitted when retrying. */
+  message?: string;
+  /** Assistant message to regenerate in place. */
+  retry_message_id?: string;
   repository_id?: string;
   document_id?: string;
   provider?: ProviderId;
@@ -196,7 +199,7 @@ export type TraceItem =
     };
 
 export type StreamEvent =
-  | { type: 'start'; conversation_id: string; provider: ProviderId; model: string; created: boolean }
+  | { type: 'start'; conversation_id: string; provider: ProviderId; model: string; created: boolean; retry_message_id?: string | null }
   | { type: 'thinking'; step: number; delta: string }
   | { type: 'tool_start'; id: string; tool: string; input: Record<string, unknown>; step: number }
   | {

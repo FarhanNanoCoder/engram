@@ -6,13 +6,19 @@ interface Props {
   messages: MessageOut[];
   /** Set while the last message is still streaming. */
   waiting?: string;
+  conversationId?: string;
+  retryingId?: string;
+  retryDisabled: boolean;
+  onRetry: (messageId: string) => void;
 }
 
-export function MessageList({ messages, waiting }: Props) {
+export function MessageList({ messages, waiting, conversationId, retryingId, retryDisabled, onRetry }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const count = useRef(0);
   const streaming = waiting !== undefined;
+  // A retry higher up the thread must not drag the reader to the bottom.
+  const growing = streaming || (retryingId !== undefined && retryingId === messages.at(-1)?.id);
 
   useEffect(() => {
     const list = listRef.current;
@@ -50,8 +56,8 @@ export function MessageList({ messages, waiting }: Props) {
       role="log"
       aria-live="polite"
       aria-relevant="additions"
-      aria-busy={streaming}
-      data-streaming={streaming}
+      aria-busy={growing}
+      data-streaming={growing}
     >
       {/* Messages are append-only; index keys keep the streamed bubble mounted once saved. */}
       {messages.map((message, position) => (
@@ -59,6 +65,9 @@ export function MessageList({ messages, waiting }: Props) {
           key={position}
           message={message}
           waiting={position === messages.length - 1 ? waiting : undefined}
+          conversationId={conversationId}
+          retryDisabled={retryDisabled}
+          onRetry={onRetry}
         />
       ))}
     </div>

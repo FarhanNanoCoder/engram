@@ -3,14 +3,16 @@ import { formatScore } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Source } from '@/types/api';
 
-export function SourceCard({ source, activation }: { source: Source; activation: number }) {
-  const active = activation > 0;
+export function SourceCard({ source, activation }: { source: Source; activation: object | null }) {
+  const active = activation !== null;
   const ref = useRef<HTMLLIElement>(null);
 
   useEffect(() => {
     if (!activation) return;
     ref.current?.querySelector('details')?.setAttribute('open', '');
-    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    // Waits out the list's expand animation, or there is nothing to scroll to yet.
+    const timer = setTimeout(() => ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 220);
+    return () => clearTimeout(timer);
   }, [activation]);
 
   return (

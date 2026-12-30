@@ -110,26 +110,36 @@ export function applyEvent(turn: Turn, event: StreamEvent, now: number): Turn {
   }
 }
 
+/** The turn's answer as it will be saved; a retry keeps the id of the message it replaces. */
+export function assistantMessage(turn: Turn, created_at = new Date().toISOString()): MessageOut {
+  const { response, trace } = turn;
+  return {
+    id: response?.message_id ?? turn.request.retry_message_id ?? 'pending-assistant',
+    role: 'assistant',
+    content: turn.answer,
+    meta: response
+      ? {
+          sources: response.sources,
+          tool_executions: response.tool_executions,
+          metadata: response.metadata,
+          trace,
+          stopped: response.stopped,
+        }
+      : { trace, stopped: turn.status === 'stopped' },
+    created_at,
+  };
+}
+
 /** The turn as the two messages it will be saved as. */
 export function turnMessages(turn: Turn): MessageOut[] {
-  const { response, trace } = turn;
-  const created_at = new Date().toISOString();
+  const reply = assistantMessage(turn);
   return [
-    { id: 'pending-user', role: 'user', content: turn.request.message, meta: null, created_at },
-    {
-      id: response?.message_id ?? 'pending-assistant',
-      role: 'assistant',
-      content: turn.answer,
-      meta: response
-        ? {
-            sources: response.sources,
-            tool_executions: response.tool_executions,
-            metadata: response.metadata,
-            trace,
-            stopped: response.stopped,
-          }
-        : { trace, stopped: turn.status === 'stopped' },
-      created_at,
-    },
+    { id: 'pending-user', role: 'user', content: turn.request.message ?? '', meta: null, created_at: reply.created_at },
+    reply,
   ];
 }
+
+export const replaceRetried = (messages: MessageOut[], turn: Turn) =>
+  messages.map((message) =>
+    message.id === turn.request.retry_message_id ? assistantMessage(turn, message.created_at) : message,
+  );

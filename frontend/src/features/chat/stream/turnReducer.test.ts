@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { traceSummary } from '../trace/traceSummary.ts';
 import type { ChatResponse, StreamEvent } from '../../../types/api';
-import { applyEvent, endTurn, newTurn, turnMessages } from './turnReducer.ts';
+import { applyEvent, endTurn, newTurn, replaceRetried, turnMessages } from './turnReducer.ts';
 
 const run = (events: StreamEvent[], turn = newTurn({ message: 'q' }, 0)) =>
   events.reduce((state, event, position) => applyEvent(state, event, position * 1000), turn);
@@ -50,3 +51,25 @@ assert.deepEqual(turnMessages(done).map((message) => message.content), ['q', 'cl
 
 const failed = run([{ type: 'error', detail: 'boom', status: 502 }], mid);
 assert.deepEqual([failed.status, failed.error?.detail], ['error', 'boom']);
+
+const retrying = newTurn({ conversation_id: 'c1', retry_message_id: 'a1' }, 4);
+const thread = ['u1', 'a1', 'u2', 'a2'].map((id) => ({
+  id,
+  role: id.startsWith('u') ? ('user' as const) : ('assistant' as const),
+  content: id,
+  meta: null,
+  created_at: 'then',
+}));
+const partial = endTurn(run([{ type: 'answer', delta: 'new' }], retrying), 'stopped', 1);
+assert.deepEqual(
+  replaceRetried(thread, partial).map((message) => [message.id, message.content, message.created_at]),
+  [
+    ['u1', 'u1', 'then'],
+    ['a1', 'new', 'then'],
+    ['u2', 'u2', 'then'],
+    ['a2', 'a2', 'then'],
+  ],
+);
+assert.equal(replaceRetried(thread, partial)[1].meta?.stopped, true);
+
+assert.equal(traceSummary(ended.trace), 'Thought for 3s · 1 tool call');
