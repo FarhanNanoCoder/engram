@@ -221,3 +221,39 @@ export interface ProviderCredentialOut {
   api_key_preview: string | null;
   updated_at: string | null;
 }
+
+export type McpTransport = 'streamable_http' | 'sse';
+export type McpStatus = 'unknown' | 'connected' | 'error';
+
+export interface McpToolOut {
+  name: string;
+  description: string | null;
+  input_schema: Record<string, unknown>;
+  enabled: boolean;
+  exposed_name: string;
+}
+
+export interface McpServerOut {
+  id: string;
+  name: string;
+  url: string;
+  transport: McpTransport;
+  enabled: boolean;
+  status: McpStatus;
+  last_error: string | null;
+  last_checked_at: string | null;
+  header_names: string[];
+  tools: McpToolOut[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface McpServerCreate {
+  name: string;
+  url: string;
+  transport: McpTransport;
+  headers?: Record<string, string>;
+  enabled: boolean;
+}
+
+export type McpServerUpdate = Partial<McpServerCreate> & { disabled_tools?: string[] };

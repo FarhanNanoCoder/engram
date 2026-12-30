@@ -12,6 +12,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar';
+import { McpTrigger } from '@/features/mcp/McpTrigger';
 import { cn } from '@/lib/utils';
 import { HealthIndicator } from './HealthIndicator';
 import { ThemeToggle } from './ThemeToggle';
@@ -79,6 +80,7 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter className="border-t">
+        <McpTrigger />
         <ThemeToggle />
         <HealthIndicator />
       </SidebarFooter>

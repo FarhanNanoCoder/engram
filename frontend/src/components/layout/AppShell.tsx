@@ -1,7 +1,8 @@
 import { motion } from 'motion/react';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
+import { PageSkeleton } from '@/components/PageSkeleton';
 import { AppSidebar } from './AppSidebar';
 
 export function AppShell({ rightSlot }: { rightSlot?: ReactNode }) {
@@ -24,7 +25,9 @@ export function AppShell({ rightSlot }: { rightSlot?: ReactNode }) {
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
         >
-          <Outlet />
+          <Suspense fallback={<PageSkeleton />}>
+            <Outlet />
+          </Suspense>
         </motion.div>
       </SidebarInset>
       {rightSlot}

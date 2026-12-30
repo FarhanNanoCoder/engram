@@ -6,4 +6,5 @@ export const queryKeys = {
   health: ['health'] as const,
   models: ['models'] as const,
   providerCredentials: ['provider-credentials'] as const,
+  mcpServers: ['mcp-servers'] as const,
 };

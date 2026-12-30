@@ -1,4 +1,5 @@
 import { ChevronRight } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { formatDuration } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -17,6 +18,11 @@ export function ToolTrace({ executions }: { executions: ToolExecutionInfo[] }) {
           {executions.map((execution, position) => (
             <li key={position} className="rounded-lg border p-2">
               <code className="font-mono">{execution.tool}</code>{' '}
+              {execution.tool.startsWith('mcp_') && (
+                <Badge variant="outline" className="text-link mr-1">
+                  MCP
+                </Badge>
+              )}
               <span className={cn(execution.error ? 'text-destructive' : 'text-success')}>{execution.status}</span>{' '}
               <span className="text-muted-foreground">{formatDuration(execution.duration_ms)}</span>
               <pre className="bg-background mt-1 overflow-auto rounded-md border p-2 font-mono">
