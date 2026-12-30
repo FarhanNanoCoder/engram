@@ -8,7 +8,7 @@ OLLAMA_URL := http://localhost:11434/api/version
 HOST_MEMORY_GB ?= $(shell (sysctl -n hw.memsize 2>/dev/null || awk '/MemTotal/ {print $$2 * 1024}' /proc/meminfo 2>/dev/null) | awk '{printf "%.1f", $$1 / 1073741824}')
 export HOST_MEMORY_GB
 
-.PHONY: help setup models ollama dev stop logs ps restart migrate seed eval test shell prod prod-down clean
+.PHONY: help setup models ollama ollama-stop dev stop logs ps restart migrate seed eval test shell prod prod-down clean
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -30,6 +30,12 @@ ollama: ## Start Ollama on the host if it is not running
 	@for i in 1 2 3 4 5 6 7 8 9 10; do \
 		curl -sf -m 1 $(OLLAMA_URL) >/dev/null && { echo "ollama running"; exit 0; }; sleep 1; \
 	done; echo "ollama is not reachable on :11434 - see /tmp/ollama.log"; exit 1
+
+ollama-stop: ## Unload every loaded Ollama model and quit the Ollama server
+	@-command -v ollama >/dev/null && curl -sf -m 2 $(OLLAMA_URL) >/dev/null && \
+		ollama ps | awk 'NR>1 {print $$1}' | xargs -n1 ollama stop 2>/dev/null; true
+	@-pkill -x ollama 2>/dev/null; pkill -f "ollama serve" 2>/dev/null; pkill -x Ollama 2>/dev/null; true
+	@sleep 1; curl -sf -m 1 $(OLLAMA_URL) >/dev/null && echo "ollama still running - quit the Ollama app manually" || echo "ollama stopped, models released"
 
 dev: setup ollama ## Build and start the stack in the background, then print URLs
 	@echo "Starting Engram..."

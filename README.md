@@ -138,6 +138,7 @@ Only connect servers you trust. Details in [MCP servers](docs/mcp.md).
 | `make ollama` | Start Ollama on the host if it is not running |
 | `make dev` | Build and start the stack in the background, then print URLs |
 | `make stop` | Stop all services and unload local models from memory |
+| `make ollama-stop` | Unload every loaded Ollama model and quit the Ollama server |
 | `make logs` | Tail logs |
 | `make ps` | Show service status |
 | `make restart` | Restart api and worker (the worker has no hot reload) |
