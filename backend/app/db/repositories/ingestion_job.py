@@ -56,6 +56,16 @@ class IngestionJobRepository:
         await self.session.flush()
         return job
 
+    async def requeue(self, job_id: UUID) -> None:
+        """Put an interrupted job back without counting an attempt."""
+        job = await self.session.get(IngestionJob, job_id)
+        if job is None or job.status != JobStatus.RUNNING:
+            return
+        job.status, job.stage, job.started_at = JobStatus.QUEUED, None, None
+        document = await self.session.get(Document, job.document_id)
+        document.status = DocumentStatus.PENDING
+        await self.session.flush()
+
     async def requeue_stale(self, older_than_seconds: int) -> int:
         stale = await self.session.scalars(
             select(IngestionJob)

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ProviderId = Literal["ollama", "openrouter"]
@@ -12,6 +12,8 @@ class Settings(BaseSettings):
         env_file=Path(__file__).resolve().parents[2] / ".env",
         env_ignore_empty=True,
         extra="ignore",
+        # a validation error must never echo a secret
+        hide_input_in_errors=True,
     )
 
     app_env: str = "dev"
@@ -20,6 +22,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     database_url: str
     secret_key: SecretStr
+    allowed_hosts: list[str] = ["localhost", "127.0.0.1", "backend", "host.docker.internal"]
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = "engineering_knowledge"
@@ -44,12 +47,17 @@ class Settings(BaseSettings):
     retrieval_top_k: int = 5
     retrieval_score_threshold: float = 0.3
     context_token_budget: int = 6000
+    # used when the model's context window is unknown
+    context_default_tokens: int = 32768
+    completion_reserve_tokens: int = 2048
     agent_max_iterations: int = 5
     mcp_timeout_seconds: float = 30
     mcp_max_result_chars: int = 8000
     memory_window_messages: int = 10
     upload_dir: str = "/data/uploads"
     max_upload_mb: int = 20
+    max_extracted_chars: int = 5_000_000
+    max_chunks_per_document: int = 5000
     allowed_extensions: list[str] = [
         ".pdf", ".md", ".markdown", ".txt", ".py", ".js", ".ts", ".tsx", ".jsx", ".go",
         ".java", ".rs", ".rb", ".php", ".cs", ".cpp", ".c", ".h", ".kt", ".swift",
@@ -61,6 +69,17 @@ class Settings(BaseSettings):
     github_token: SecretStr | None = None
     github_max_files: int = 500
     github_max_file_kb: int = 200
+
+    @property
+    def weak_secret_key(self) -> bool:
+        key = self.secret_key.get_secret_value()
+        return len(key) < 32 or "<" in key or key == "change-me"
+
+    @model_validator(mode="after")
+    def _require_strong_secret_in_prod(self):
+        if self.app_env.lower() in {"prod", "production"} and self.weak_secret_key:
+            raise ValueError("SECRET_KEY must be a random value of at least 32 characters")
+        return self
 
 
 settings = Settings()

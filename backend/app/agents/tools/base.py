@@ -65,17 +65,27 @@ class ToolSpec:
 
 
 async def run_search(
-    retrieval: RetrievalService, query: str, filters: SearchFilters, ctx: ToolContext
+    retrieval: RetrievalService,
+    query: str,
+    filters: SearchFilters,
+    ctx: ToolContext,
+    fallback: SearchFilters | None = None,
 ) -> ToolOutcome:
     # the request scope always beats whatever the model asked for
     filters = filters.model_copy(update=ctx.scope)
+    note = ""
     with timer() as elapsed:
         results = await retrieval.search(query, filters=filters)
+        if not results and fallback is not None:
+            fallback = fallback.model_copy(update=ctx.scope)
+            if fallback != filters:
+                results = await retrieval.search(query, filters=fallback)
+                note = "Nothing matched the requested filters; searched again without them.\n\n"
     ctx.retrieval_ms += elapsed.ms
     content, used = ContextBuilder().build(results, ctx.index_of)
     files = sorted({r.file_path for r in used})
     return ToolOutcome(
-        content_for_llm=content or "No relevant content found.",
+        content_for_llm=note + (content or "No relevant content found."),
         summary=f"{len(used)} chunks from {', '.join(files)}" if used else "no results",
         sources=used,
     )

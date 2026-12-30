@@ -16,7 +16,13 @@ from app.db.models import Document, IngestionJob
 from app.db.models.enums import DocumentStatus, JobStatus, SourceType
 from app.db.repositories import DocumentRepository, IngestionJobRepository
 from app.ingestion.parsers.registry import extension_of, source_type_for
-from app.ingestion.sources import parse_github_url, resolve_default_branch, validate_branch
+from app.ingestion.sources import (
+    find_branch,
+    parse_github_url,
+    prefixes,
+    resolve_default_branch,
+    validate_branch,
+)
 from app.retrieval.vector_store import VectorStore, get_vector_store
 
 log = get_logger(__name__)
@@ -78,15 +84,25 @@ class IngestionService:
         self, session: AsyncSession, url: str, branch: str | None
     ) -> Registration:
         repo = parse_github_url(url)
-        branch = branch or repo.branch
-        branch = validate_branch(branch) if branch else await resolve_default_branch(repo)
+        tree, path = repo.branch, ""
+        if branch:
+            branch = await find_branch(repo, [validate_branch(branch)])
+            if tree and tree.startswith(f"{branch}/"):
+                path = tree[len(branch) + 1 :]
+        elif tree:
+            # branch names may contain slashes: the longest existing prefix is the branch
+            branch = await find_branch(repo, prefixes(tree))
+            path = tree[len(branch) + 1 :]
+        else:
+            branch = await resolve_default_branch(repo)
+        key = f"github:{repo.url}@{branch}" + (f":{path}" if path else "")
         return await self._register(
             session,
-            name=f"{repo.owner}/{repo.name}",
+            name=f"{repo.owner}/{repo.name}" + (f"/{path}" if path else ""),
             source_type=SourceType.GITHUB.value,
             source_ref=repo.url,
-            content_hash=hashlib.sha256(f"github:{repo.url}@{branch}".encode()).hexdigest(),
-            meta={"branch": branch},
+            content_hash=hashlib.sha256(key.encode()).hexdigest(),
+            meta={"branch": branch, **({"path": path} if path else {})},
         )
 
     async def _register(
@@ -165,9 +181,13 @@ class IngestionService:
     async def delete_document(self, session: AsyncSession, document_id: UUID) -> None:
         documents = DocumentRepository(session)
         document = await self._get_document(documents, document_id)
-        await self._store.delete_document(document_id)
+        # row first: a running ingestion sees it is gone and drops whatever it wrote
         await documents.delete(document)
         await session.commit()
+        try:
+            await self._store.delete_document(document_id)
+        except Exception:
+            log.exception("vectors_not_deleted", extra={"document_id": str(document_id)})
         await asyncio.to_thread(shutil.rmtree, _upload_folder(document_id), ignore_errors=True)
 
     async def _get_document(self, documents: DocumentRepository, document_id: UUID) -> Document:

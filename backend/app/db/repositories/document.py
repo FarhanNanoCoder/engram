@@ -19,6 +19,10 @@ class DocumentRepository:
     async def get(self, document_id: UUID) -> Document | None:
         return await self.session.get(Document, document_id)
 
+    async def exists(self, document_id: UUID) -> bool:
+        query = select(Document.id).where(Document.id == document_id)
+        return await self.session.scalar(query) is not None
+
     async def get_by_hash(self, content_hash: str) -> Document | None:
         return await self.session.scalar(
             select(Document).where(Document.content_hash == content_hash)

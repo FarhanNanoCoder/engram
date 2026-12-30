@@ -33,6 +33,11 @@ def configure_logging() -> None:
         logger.propagate = True
     # requests are logged by our own middleware
     logging.getLogger("uvicorn.access").disabled = True
+    # these log request URLs, which can carry tokens
+    for name in ("httpx", "httpx2", "httpcore", "httpcore2", "mcp", "client"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    if settings.weak_secret_key:
+        get_logger(__name__).warning("weak_secret_key: set a random SECRET_KEY of 32+ characters")
 
 
 def get_logger(name: str) -> logging.Logger:

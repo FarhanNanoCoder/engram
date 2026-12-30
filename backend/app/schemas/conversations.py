@@ -2,11 +2,15 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.text import strip_nul
 
 
 class ConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=512)
+
+    _no_nul = field_validator("title", mode="before")(strip_nul)
 
 
 class ConversationOut(BaseModel):

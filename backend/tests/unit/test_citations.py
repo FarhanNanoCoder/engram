@@ -50,3 +50,21 @@ async def test_history_drops_old_citation_numbers(monkeypatch):
     monkeypatch.setattr(memory, "MessageRepository", Messages)
     history = await memory.load_history(None, None)
     assert [m.content for m in history] == ["what is [1]?", "Tokens expire, see items[0]."]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "~~~\nb[7] = [3]\n~~~",
+        "Code:\n\n    x = [3]\n    y = [4]\n",
+        "Use ``a ` [3]`` here.",
+        "````\n```\n[3]\n```\n````",
+        "```\nunclosed [3]",
+    ],
+)
+def test_every_kind_of_code_is_left_alone(answer):
+    assert strip_dangling_citations(answer, 0) == answer
+
+
+def test_prose_around_code_is_still_cleaned():
+    assert strip_dangling_citations("a [3]\n~~~\n[3]\n~~~\nb [3]", 0) == "a\n~~~\n[3]\n~~~\nb"

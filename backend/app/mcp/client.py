@@ -11,6 +11,7 @@ from mcp_types import CONNECTION_CLOSED, CallToolResult
 
 from app.core.config import settings
 from app.core.exceptions import UpstreamError
+from app.core.text import strip_nul
 from app.db.models import McpTransport
 
 MAX_TOOL_PAGES = 20
@@ -22,6 +23,12 @@ class McpTarget:
     url: str
     transport: str
     headers: dict[str, str] = field(default_factory=dict, repr=False)
+
+
+def same_origin(first: str, second: str) -> bool:
+    # parsed by the library that sends the request, so both agree on where headers go
+    one, two = httpx2.URL(first), httpx2.URL(second)
+    return (one.scheme, one.host, one.port) == (two.scheme, two.host, two.port)
 
 
 class McpConnectionError(UpstreamError):
@@ -54,7 +61,7 @@ def _describe(exc: BaseException) -> str:
     if isinstance(exc, httpx2.RequestError):
         return "Could not connect to the server"
     if isinstance(exc, MCPError):
-        return exc.error.message[:MAX_ERROR_CHARS]
+        return strip_nul(exc.error.message[:MAX_ERROR_CHARS])
     return f"MCP request failed ({type(exc).__name__})"
 
 
@@ -88,7 +95,7 @@ async def list_tools(target: McpTarget) -> list[dict]:
                     break
     except Exception as exc:
         raise UpstreamError(_describe(exc)) from exc
-    return list(tools.values())
+    return strip_nul(list(tools.values()))
 
 
 async def call_tool(target: McpTarget, name: str, arguments: dict) -> CallToolResult:

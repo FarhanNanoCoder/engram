@@ -14,7 +14,14 @@ from app.core.logging import get_logger
 from app.db.models.enums import SourceType
 
 log = get_logger(__name__)
-INDEXED_FIELDS = ("document_id", "repository_id", "source_type", "content_kind", "chunk_type")
+INDEXED_FIELDS = (
+    "document_id",
+    "repository_id",
+    "source_type",
+    "content_kind",
+    "chunk_type",
+    "embedding_model",
+)
 BATCH_SIZE = 128
 
 
@@ -94,6 +101,19 @@ class QdrantVectorStore:
                 await self._client.create_payload_index(
                     self._collection, field, models.PayloadSchemaType.KEYWORD
                 )
+            if not strict:
+                await self._warn_other_models()
+
+    async def _warn_other_models(self) -> None:
+        current = _match("embedding_model", settings.embedding_model)
+        others = await self._client.count(
+            self._collection, count_filter=models.Filter(must_not=[current])
+        )
+        if others.count:
+            log.warning(
+                "embedding_model_changed: re-index to search these points again",
+                extra={"points": others.count, "embedding_model": settings.embedding_model},
+            )
 
     async def _create_collection(self) -> None:
         try:
@@ -153,6 +173,8 @@ class QdrantVectorStore:
         filters: dict[str, str] | None = None,
         score_threshold: float | None = None,
     ) -> list[VectorHit]:
+        # vectors from another model are not comparable with the query vector
+        filters = {**(filters or {}), "embedding_model": settings.embedding_model}
         with _upstream_errors():
             response = await self._client.query_points(
                 self._collection,

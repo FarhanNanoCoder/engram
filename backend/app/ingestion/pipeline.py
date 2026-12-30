@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.exceptions import ValidationError
 from app.core.logging import get_logger
 from app.core.observability import timer
+from app.core.text import strip_nul
 from app.db.models import Document, IngestionJob
 from app.db.models.enums import DocumentStatus, JobStage, JobStatus, SourceType
 from app.db.repositories import ChunkRepository, DocumentRepository, IngestionJobRepository
@@ -16,7 +17,7 @@ from app.db.session import SessionLocal
 from app.ingestion.chunkers.base import Chunk
 from app.ingestion.chunkers.registry import chunk_document
 from app.ingestion.embedding import Embedder, get_embedder
-from app.ingestion.parsers.base import ParsedDocument
+from app.ingestion.parsers.base import ParsedDocument, too_much_text
 from app.ingestion.parsers.registry import parse, source_type_for
 from app.ingestion.parsers.text import parse_text
 from app.ingestion.sources import fetch_repository
@@ -36,7 +37,11 @@ def _extract(document: Document, files: list[SourceFile]) -> list[tuple[str, Par
     # repository files arrive already decoded, so none of them needs a binary parser
     is_repo = document.source_type == SourceType.GITHUB
     parser = (lambda _, data: parse_text(data)) if is_repo else parse
-    return [(f.path, parser(f.path, f.content)) for f in files]
+    parsed = [(f.path, parser(f.path, f.content)) for f in files]
+    size = sum(len(section.text) for _, doc in parsed for section in doc.sections)
+    if size > settings.max_extracted_chars:
+        raise ValidationError(too_much_text())
+    return parsed
 
 
 def _chunk(parsed: list[tuple[str, ParsedDocument]]) -> list[Chunk]:
@@ -124,35 +129,44 @@ class IngestionPipeline:
             if not chunks:
                 raise ValidationError("No extractable text found")
 
+            if len(chunks) > settings.max_chunks_per_document:
+                raise ValidationError(
+                    f"Document produced {len(chunks)} chunks; "
+                    f"the limit is {settings.max_chunks_per_document}"
+                )
+
             await stage(JobStage.EMBEDDING)
             await self._store.ensure_collection(strict=True)
+            rows, ids = [], set()
             with timer() as embedding:
-                vectors = await self._embedder.embed_documents([c.content for c in chunks])
+                # one batch at a time, so vectors never pile up in memory
+                for start in range(0, len(chunks), settings.embedding_batch_size):
+                    batch = chunks[start : start + settings.embedding_batch_size]
+                    vectors = await self._embedder.embed_documents([c.content for c in batch])
+                    points = [_point(document, c, v) for c, v in zip(batch, vectors, strict=True)]
+                    await self._store.upsert(points)
+                    rows.extend(_chunk_row(p) for p in points)
+                    ids.update(p.id for p in points)
             log.info(
                 "ingestion_embedded",
                 extra={"job_id": str(job.id), "chunks": len(chunks), "latency_ms": embedding.ms},
             )
 
             await stage(JobStage.INDEXING)
-            points = [_point(document, c, v) for c, v in zip(chunks, vectors, strict=True)]
-            with timer() as indexing:
-                # upsert before pruning so a failed run never leaves the document without vectors
-                await self._store.upsert(points)
-                await self._store.delete_document(document.id, keep={p.id for p in points})
-            log.info(
-                "ingestion_indexed",
-                extra={"job_id": str(job.id), "latency_ms": indexing.ms},
-            )
+            # prune only after every upsert, so a failed run never leaves it without vectors
+            await self._store.delete_document(document.id, keep=ids)
+            if not await DocumentRepository(session).exists(document.id):
+                # deleted while we were writing its vectors
+                await self._store.delete_document(document.id)
+                return
 
             await stage(JobStage.FINALIZING)
-            await ChunkRepository(session).replace_for_document(
-                document.id, [_chunk_row(p) for p in points]
-            )
+            await ChunkRepository(session).replace_for_document(document.id, rows)
             now = datetime.now(UTC)
             await DocumentRepository(session).update(
                 document,
                 status=DocumentStatus.COMPLETED.value,
-                chunk_count=len(points),
+                chunk_count=len(rows),
                 ingested_at=now,
                 error_message=None,
             )
@@ -164,13 +178,21 @@ class IngestionPipeline:
 
     async def _load(self, document: Document) -> list[SourceFile]:
         if document.source_type == SourceType.GITHUB:
-            files = await fetch_repository(document.source_ref, document.meta["branch"])
+            meta = dict(document.meta)
+            files, total = await fetch_repository(
+                document.source_ref, meta["branch"], meta.get("path")
+            )
+            for key in ("truncated", "files_indexed", "files_total"):
+                meta.pop(key, None)
+            if total > len(files):
+                meta |= {"truncated": True, "files_indexed": len(files), "files_total": total}
+            document.meta = meta
             return [SourceFile(path, text.encode()) for path, text in files]
         content = await asyncio.to_thread(Path(document.file_path).read_bytes)
         return [SourceFile(document.name, content)]
 
     async def _mark_failed(self, job_id: UUID, document_id: UUID | None, error: str) -> None:
-        error = error[:MAX_ERROR_LENGTH]
+        error = strip_nul(error)[:MAX_ERROR_LENGTH]
         async with SessionLocal() as session:
             jobs, documents = IngestionJobRepository(session), DocumentRepository(session)
             job = await jobs.get(job_id)

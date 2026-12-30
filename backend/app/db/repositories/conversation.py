@@ -17,8 +17,8 @@ class ConversationRepository:
         await self.session.flush()
         return conversation
 
-    async def get(self, conversation_id: UUID) -> Conversation | None:
-        return await self.session.get(Conversation, conversation_id)
+    async def get(self, conversation_id: UUID, lock: bool = False) -> Conversation | None:
+        return await self.session.get(Conversation, conversation_id, with_for_update=lock)
 
     async def list(self, user_id: str | None = None) -> list[Conversation]:
         query = select(Conversation).order_by(Conversation.updated_at.desc())

@@ -70,6 +70,28 @@ async def resolve_default_branch(repo: GithubRepo) -> str:
     return response.json()["default_branch"]
 
 
+def prefixes(tree: str) -> list[str]:
+    """Possible branch names in a /tree/<...> path, longest first."""
+    parts = tree.split("/")
+    # ponytail: branch names deeper than 10 segments are not looked up
+    return ["/".join(parts[:end]) for end in range(min(len(parts), 10), 0, -1)]
+
+
+async def find_branch(repo: GithubRepo, candidates: list[str]) -> str:
+    base = f"https://api.github.com/repos/{repo.owner}/{repo.name}/branches"
+    try:
+        async with _client() as client:
+            for branch in candidates:
+                response = await client.get(f"{base}/{quote(branch, safe='')}")
+                if response.status_code == 404:
+                    continue
+                _check_status(response)
+                return branch
+    except httpx.HTTPError as exc:
+        raise UpstreamError("Could not reach GitHub") from exc
+    raise ValidationError(f"Branch not found in {repo.owner}/{repo.name}, or it is not accessible")
+
+
 async def _download(repo: GithubRepo, branch: str) -> bytes:
     url = f"https://codeload.github.com/{repo.owner}/{repo.name}/tar.gz/{quote(branch)}"
     archive = bytearray()
@@ -85,10 +107,14 @@ async def _download(repo: GithubRepo, branch: str) -> bytes:
     return bytes(archive)
 
 
-def extract_files(archive: bytes) -> list[tuple[str, str]]:
-    """Read indexable files from a GitHub tarball in memory; nothing is written to disk."""
+def extract_files(archive: bytes, subdir: str | None = None) -> tuple[list[tuple[str, str]], int]:
+    """Read indexable files from a GitHub tarball in memory; nothing is written to disk.
+
+    Returns the files and how many were eligible, which is larger when the cap cut some off.
+    """
     allowed = set(settings.allowed_extensions) - {".pdf"}
     files: list[tuple[str, str]] = []
+    skipped = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
             for member in tar:
@@ -98,21 +124,26 @@ def extract_files(archive: bytes) -> list[tuple[str, str]]:
                 parts = path.parts[1:]  # drop the "<repo>-<ref>/" root
                 if not parts or SKIPPED_DIRS.intersection(parts[:-1]):
                     continue
+                if subdir and not "/".join(parts).startswith(f"{subdir}/"):
+                    continue
                 if path.suffix.lower() not in allowed:
                     continue
                 if member.size > settings.github_max_file_kb * 1024:
+                    continue
+                if len(files) >= settings.github_max_files:
+                    skipped += 1
                     continue
                 data = tar.extractfile(member).read()
                 if b"\x00" in data:
                     continue
                 files.append(("/".join(parts), data.decode("utf-8", errors="replace")))
-                if len(files) >= settings.github_max_files:
-                    break
     except tarfile.TarError as exc:
         raise UpstreamError("Invalid repository archive") from exc
-    return files
+    return files, len(files) + skipped
 
 
-async def fetch_repository(url: str, branch: str) -> list[tuple[str, str]]:
+async def fetch_repository(
+    url: str, branch: str, subdir: str | None = None
+) -> tuple[list[tuple[str, str]], int]:
     archive = await _download(parse_github_url(url), validate_branch(branch))
-    return await asyncio.to_thread(extract_files, archive)
+    return await asyncio.to_thread(extract_files, archive, subdir)

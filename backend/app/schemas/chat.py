@@ -1,14 +1,19 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 
 from app.core.config import ProviderId
+from app.core.text import strip_nul
 
 
 class ChatRequest(BaseModel):
     conversation_id: UUID | None = None
-    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    message: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=4000),
+        BeforeValidator(strip_nul),
+    ]
     repository_id: UUID | None = None
     document_id: UUID | None = None
     provider: ProviderId | None = None

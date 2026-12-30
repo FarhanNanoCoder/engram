@@ -1,7 +1,8 @@
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
+from uuid import UUID
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.agent_loop import AgentLoop, AgentResult
@@ -81,30 +82,45 @@ class ChatOrchestrator:
         self, session: AsyncSession, request: ChatRequest, user_id: str | None = None
     ) -> ChatResponse:
         with timer() as total:
+            # these open their own short sessions, so run them before this one takes a connection
             provider, model = await resolve(request.provider, request.model)
             window = await context_window(provider, model)
-            conversation = await self._conversation(session, request, user_id)
-            history = await load_history(session, conversation.id)
-            history_total = await MessageRepository(session).count(conversation.id)
+            loop = await self._loop_for(provider, model)
+            history, history_total = await self._history(session, request.conversation_id)
             messages = [
                 SystemMessage(_system_prompt(request, provider)),
                 *history,
                 HumanMessage(request.message),
             ]
             ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
-            result = await (await self._loop_for(provider, model)).run(messages, ctx)
+            # no session is open while the model and tools run
+            result = await loop.run(messages, ctx, window)
         usage = summarize(
             result.breakdown,
             result.answer,
             context_window=window,
-            history_included=len(history),
+            history_included=len(history) - result.history_dropped,
             history_total=history_total,
             memory_window=settings.memory_window_messages,
             retrieved_chunks=len(ctx.sources),
         )
+        conversation = await self._conversation(session, request, user_id)
         return await self._persist(
             session, conversation, request.message, ctx, result, usage, total.ms, provider, model
         )
+
+    async def _history(
+        self, session: AsyncSession, conversation_id: UUID | None
+    ) -> tuple[list[BaseMessage], int]:
+        if conversation_id is None:
+            return [], 0
+        if await ConversationRepository(session).get(conversation_id) is None:
+            raise NotFoundError("Conversation not found")
+        history = await load_history(session, conversation_id)
+        total = await MessageRepository(session).count(conversation_id)
+        # releases the connection, and forgets loaded rows so they are read again afterwards
+        await session.close()
+        return history, total
 
     async def _conversation(
         self, session: AsyncSession, request: ChatRequest, user_id: str | None
@@ -112,9 +128,10 @@ class ChatOrchestrator:
         conversations = ConversationRepository(session)
         if request.conversation_id is None:
             return await conversations.create(title=request.message[:TITLE_LENGTH], user_id=user_id)
-        conversation = await conversations.get(request.conversation_id)
+        # locked so it cannot be deleted while the reply is written
+        conversation = await conversations.get(request.conversation_id, lock=True)
         if conversation is None:
-            raise NotFoundError("Conversation not found")
+            raise NotFoundError("Conversation was deleted while the answer was being generated")
         return conversation
 
     async def _persist(

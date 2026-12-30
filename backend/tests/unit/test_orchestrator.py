@@ -1,12 +1,14 @@
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from app.agents import orchestrator as module
 from app.agents.agent_loop import AgentLoop
 from app.agents.tools.factory import build_registry
 from app.core.config import settings
+from app.core.exceptions import NotFoundError
 from app.schemas.chat import ChatRequest
 from app.schemas.search import SearchResult
 
@@ -41,8 +43,13 @@ class FakeRetrieval:
 
 
 class FakeSession:
+    open = False
+
     async def commit(self):
-        pass
+        self.open = False
+
+    async def close(self):
+        self.open = False
 
 
 def fake_repositories(monkeypatch) -> list:
@@ -129,3 +136,39 @@ async def test_tool_loop_cites_and_persists(monkeypatch):
     assert (context.context_window, context.retrieved_chunks) == (32768, 1)
     assert context.breakdown.tool_results and context.breakdown.completion
     assert context.used_tokens == context.breakdown.total
+
+
+async def test_no_session_is_open_during_the_llm_call_and_deletion_is_a_404(monkeypatch):
+    saved = fake_repositories(monkeypatch)
+    session = FakeSession()
+    rows = {"c": SimpleNamespace(id=uuid4(), title="t")}
+
+    class Conversations:
+        def __init__(self, used):
+            self.used = used
+
+        async def get(self, conversation_id, lock=False):
+            self.used.open = True
+            return rows.get("c")
+
+    class DeletingLLM(FakeLLM):
+        async def ainvoke(self, messages):
+            assert not session.open
+            rows.clear()
+            return AIMessage("answer")
+
+    async def resolve(provider, model):
+        return "ollama", "m"
+
+    async def loop_for(provider, model):
+        llm = DeletingLLM()
+        return AgentLoop(llm, build_registry(llm, FakeRetrieval(), None))
+
+    monkeypatch.setattr(module, "ConversationRepository", Conversations)
+    monkeypatch.setattr(module, "resolve", resolve)
+
+    with pytest.raises(NotFoundError):
+        await module.ChatOrchestrator(loop_for).chat(
+            session, ChatRequest(conversation_id=uuid4(), message="hi")
+        )
+    assert saved == []

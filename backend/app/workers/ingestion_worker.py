@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import os
 import signal
 from uuid import UUID
 
@@ -30,7 +32,30 @@ async def _idle(stop: asyncio.Event) -> None:
         pass
 
 
-async def run_worker(stop: asyncio.Event) -> None:
+async def _requeue(job_id: UUID) -> None:
+    async with SessionLocal() as session:
+        await IngestionJobRepository(session).requeue(job_id)
+        await session.commit()
+
+
+async def _run_job(pipeline: IngestionPipeline, job_id: UUID, stop: asyncio.Event) -> bool:
+    """Run one job; returns False if shutdown interrupted it."""
+    job = asyncio.create_task(pipeline.run(job_id))
+    stopping = asyncio.create_task(stop.wait())
+    await asyncio.wait({job, stopping}, return_when=asyncio.FIRST_COMPLETED)
+    stopping.cancel()
+    if job.done():
+        job.result()
+        return True
+    job.cancel()
+    await asyncio.wait({job})
+    await _requeue(job_id)
+    log.info("job_requeued_on_shutdown", extra={"job_id": str(job_id)})
+    return False
+
+
+async def run_worker(stop: asyncio.Event) -> bool:
+    """Returns False if a job was interrupted."""
     pipeline = IngestionPipeline()
     collection_ready = False
     while not stop.is_set():
@@ -39,11 +64,13 @@ async def run_worker(stop: asyncio.Event) -> None:
                 await get_vector_store().ensure_collection()
                 collection_ready = True
             if job_id := await _claim_job():
-                await pipeline.run(job_id)
+                if not await _run_job(pipeline, job_id, stop):
+                    return False
                 continue
         except Exception:
             log.exception("worker_iteration_failed")
         await _idle(stop)
+    return True
 
 
 async def main() -> None:
@@ -53,11 +80,16 @@ async def main() -> None:
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, stop.set)
     log.info("worker_started")
+    finished = True
     try:
-        await run_worker(stop)
+        finished = await run_worker(stop)
     finally:
         await engine.dispose()
         log.info("worker_stopped")
+    if not finished:
+        # a parser thread cannot be cancelled and would otherwise delay the exit
+        logging.shutdown()
+        os._exit(0)
 
 
 if __name__ == "__main__":

@@ -3,13 +3,14 @@ from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.exceptions import ConflictError, NotFoundError, UpstreamError
 from app.core.logging import get_logger
 from app.db.models import McpServer, McpStatus
 from app.db.repositories import McpServerRepository
 from app.db.session import SessionLocal
-from app.mcp.client import McpTarget, list_tools
+from app.mcp.client import McpTarget, list_tools, same_origin
 from app.mcp.headers import seal, unseal
 from app.mcp.naming import exposed_names
 from app.schemas.mcp import McpServerCreate, McpServerOut, McpServerUpdate, McpToolOut
@@ -100,9 +101,13 @@ async def _commit(session: AsyncSession) -> None:
         await session.commit()
     except IntegrityError as exc:
         raise ConflictError(DUPLICATE) from exc
+    except StaleDataError as exc:
+        raise NotFoundError("MCP server not found") from exc
 
 
 async def _sync(session: AsyncSession, server: McpServer) -> None:
+    # do not hold a connection while waiting on the remote server
+    await session.commit()
     try:
         server.tools = await list_tools(target_of(server))
         server.status, server.last_error = McpStatus.CONNECTED, None
@@ -150,6 +155,9 @@ async def update_server(
     )
     if headers is not None:
         server.headers_encrypted = seal(headers)
+    elif "url" in changes and not same_origin(server.url, changes["url"]):
+        # secrets entered for one origin are never sent to another
+        server.headers_encrypted = None
     for key, value in changes.items():
         setattr(server, key, value)
     await _commit(session)
