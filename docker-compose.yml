@@ -6,6 +6,8 @@ x-backend: &backend
     args:
       INSTALL_DEV: "true"
   env_file: ./backend/.env
+  environment:
+    HOST_MEMORY_GB: ${HOST_MEMORY_GB:-0}
   extra_hosts:
     - "host.docker.internal:host-gateway"
   volumes:
