@@ -2,9 +2,16 @@
 .idea/
 .vscode/
 
+/.env
 backend/.env
+backend/.env.*
+!backend/.env.example
 backend/data/
 frontend/.env*.local
+*.log
+.coverage
+htmlcov/
+coverage/
 __pycache__/
 *.pyc
 .venv/
