@@ -4,6 +4,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
+    HumanMessage,
     SystemMessage,
     ToolMessage,
     message_chunk_to_message,
@@ -13,7 +14,7 @@ from langchain_core.messages.ai import add_ai_message_chunks
 from app.agents.budget import fit
 from app.agents.context_usage import largest, measure
 from app.agents.events import TurnRecorder
-from app.agents.prompts import FINAL_ANSWER_PROMPT
+from app.agents.prompts import FINAL_ANSWER_PROMPT, SEARCH_RESULTS_PROMPT
 from app.agents.results import AgentResult, ToolRun
 from app.agents.think import ThinkSplitter, strip_think
 from app.agents.tools.base import ToolContext
@@ -28,6 +29,16 @@ from app.schemas.chat import ToolExecutionInfo
 log = get_logger(__name__)
 
 
+def _inline_results(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """Fold the forced search into the question: models without tools reject tool messages."""
+    results = "\n\n".join(m.text for m in messages if isinstance(m, ToolMessage))
+    *rest, question = [m for m in messages if not isinstance(m, ToolMessage)]
+    return [
+        *rest,
+        HumanMessage(SEARCH_RESULTS_PROMPT.format(question=question.text, results=results)),
+    ]
+
+
 class AgentLoop:
     def __init__(self, llm: BaseChatModel, registry: ToolRegistry) -> None:
         self._llm = llm
@@ -39,12 +50,22 @@ class AgentLoop:
         ctx: ToolContext,
         context_window: int | None = None,
         turn: TurnRecorder | None = None,
+        use_tools: bool = True,
     ) -> AgentResult:
         turn = turn or TurnRecorder()
         # kept on the recorder so a stopped turn can still be saved
         result = turn.result
         window = context_window or settings.context_default_tokens
         budget = max(window - settings.completion_reserve_tokens, window // 2)
+        if not use_tools:
+            search = {
+                "name": "search_documentation",
+                "args": {"query": messages[-1].text[:2000]},
+                "id": "forced_search",
+            }
+            messages.append(await self._run_tool(search, ctx, turn))
+            reply = await self._call(self._llm, messages, budget, ctx, turn, inline=True)
+            return self._finish(result, reply)
         tools = self._registry.definitions()
         model = self._llm.bind_tools(tools)
         while result.iterations < settings.agent_max_iterations:
@@ -79,11 +100,14 @@ class AgentLoop:
         ctx: ToolContext,
         turn: TurnRecorder,
         tools: list[dict] | None = None,
+        inline: bool = False,
     ) -> AIMessage:
         result = turn.result
         messages, dropped = fit(messages, tools, budget)
         result.history_dropped = max(result.history_dropped, dropped)
         result.breakdown = largest(result.breakdown, measure(messages, tools))
+        if inline:
+            messages = _inline_results(messages)
         try:
             with timer() as elapsed:
                 reply = await self._stream(model, messages, turn)

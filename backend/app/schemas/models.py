@@ -9,6 +9,9 @@ class ModelInfo(BaseModel):
     context_length: int | None = None
     supports_tools: bool | None = None
     free: bool
+    supports_reasoning: bool | None = None
+    custom: bool = False
+    display_name: str | None = None
 
 
 class ProviderInfo(BaseModel):

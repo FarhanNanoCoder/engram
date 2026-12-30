@@ -1,14 +1,20 @@
 import asyncio
 import time
-from typing import get_args
+from typing import NamedTuple, get_args
 
 import httpx
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents.providers.registry import Provider, get_provider, ollama_url
 from app.core.config import ProviderId, settings
 from app.core.exceptions import UpstreamError, ValidationError
+from app.core.logging import get_logger
+from app.db.models import CustomModel
+from app.db.repositories import CustomModelRepository
+from app.db.session import SessionLocal
 from app.schemas.models import ModelInfo, ModelsResponse, ProviderInfo
 
+log = get_logger(__name__)
 OLLAMA_TIMEOUT = 3.0
 OPENROUTER_TIMEOUT = 15.0
 OPENROUTER_TTL = 600
@@ -20,7 +26,16 @@ OPEN_VENDORS = {
 # vendors that also sell closed models: only these families are open-weight
 OPEN_FAMILIES = ("google/gemma", "microsoft/phi", "openai/gpt-oss")
 
-_openrouter_cache: tuple[float, list[ModelInfo]] | None = None
+CAPABILITIES = ("context_length", "supports_tools", "supports_reasoning", "free")
+
+
+class OpenRouterCatalog(NamedTuple):
+    models: dict[str, ModelInfo]  # everything OpenRouter offers
+    open_weight: list[ModelInfo]  # the default picker list
+    reasoning_opt_in: set[str]  # reasoning models that stay silent unless asked
+
+
+_openrouter_cache: tuple[float, OpenRouterCatalog] | None = None
 
 
 def clear_openrouter_cache() -> None:
@@ -47,19 +62,30 @@ def _is_free(model: dict) -> bool:
     return all(float(pricing.get(key, -1)) == 0 for key in ("prompt", "completion"))
 
 
-def parse_openrouter_models(payload: dict) -> list[ModelInfo]:
-    models = [
-        ModelInfo(
-            id=m["id"],
-            name=m.get("name") or m["id"],
-            context_length=m.get("context_length"),
-            supports_tools=True,
-            free=_is_free(m),
-        )
-        for m in payload["data"]
-        if _is_open_weight(m["id"]) and "tools" in (m.get("supported_parameters") or [])
-    ]
-    return sorted(models, key=lambda m: (not m.free, m.name.lower()))
+def _model_info(model: dict) -> ModelInfo:
+    parameters = model.get("supported_parameters") or []
+    return ModelInfo(
+        id=model["id"],
+        name=model.get("name") or model["id"],
+        context_length=model.get("context_length"),
+        supports_tools="tools" in parameters,
+        supports_reasoning="reasoning" in parameters,
+        free=_is_free(model),
+    )
+
+
+def parse_openrouter_catalog(payload: dict) -> OpenRouterCatalog:
+    models = {m["id"]: _model_info(m) for m in payload["data"]}
+    open_weight = [m for m in models.values() if m.supports_tools and _is_open_weight(m.id)]
+    return OpenRouterCatalog(
+        models,
+        sorted(open_weight, key=lambda m: (not m.free, m.name.lower())),
+        {
+            m["id"]
+            for m in payload["data"]
+            if (m.get("reasoning") or {}).get("default_enabled") is False
+        },
+    )
 
 
 async def _get_json(url: str, timeout: float, headers: dict | None = None) -> dict:
@@ -76,7 +102,29 @@ async def list_ollama_models() -> list[ModelInfo]:
         raise UpstreamError(f"Ollama is unreachable at {settings.ollama_base_url}") from exc
 
 
-async def list_openrouter_models() -> list[ModelInfo]:
+async def custom_models() -> list[CustomModel]:
+    async with SessionLocal() as session:
+        return await CustomModelRepository(session).list()
+
+
+async def _custom_model(model_id: str) -> CustomModel | None:
+    return next((m for m in await custom_models() if m.model_id == model_id), None)
+
+
+async def _refresh_custom_models(models: dict[str, ModelInfo]) -> None:
+    try:
+        async with SessionLocal() as session:
+            for row in await CustomModelRepository(session).list():
+                if info := models.get(row.model_id):
+                    # unchanged values issue no UPDATE
+                    for name in CAPABILITIES:
+                        setattr(row, name, getattr(info, name))
+            await session.commit()
+    except (SQLAlchemyError, OSError):
+        log.warning("custom_model_refresh_failed", exc_info=True)
+
+
+async def _openrouter_catalog() -> OpenRouterCatalog:
     global _openrouter_cache
     provider = await get_provider("openrouter")
     if not provider.api_key:
@@ -89,11 +137,43 @@ async def list_openrouter_models() -> list[ModelInfo]:
             OPENROUTER_TIMEOUT,
             {"Authorization": f"Bearer {provider.api_key}"},
         )
-        models = parse_openrouter_models(payload)
+        fetched = parse_openrouter_catalog(payload)
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         raise UpstreamError("Could not load the OpenRouter model list") from exc
-    _openrouter_cache = (time.monotonic() + OPENROUTER_TTL, models)
-    return models
+    _openrouter_cache = (time.monotonic() + OPENROUTER_TTL, fetched)
+    await _refresh_custom_models(fetched.models)
+    return fetched
+
+
+async def full_openrouter_catalog() -> dict[str, ModelInfo]:
+    return (await _openrouter_catalog()).models
+
+
+async def needs_reasoning_opt_in(model_id: str) -> bool:
+    try:
+        return model_id in (await _openrouter_catalog()).reasoning_opt_in
+    except UpstreamError:
+        return False
+
+
+def merge_custom(custom: list[CustomModel], catalog: OpenRouterCatalog) -> list[ModelInfo]:
+    added = [
+        ModelInfo(
+            id=row.model_id,
+            name=known.name if (known := catalog.models.get(row.model_id)) else row.model_id,
+            display_name=row.display_name,
+            custom=True,
+            **{name: getattr(row, name) for name in CAPABILITIES},
+        )
+        for row in custom
+    ]
+    ids = {m.id for m in added}
+    return added + [m for m in catalog.open_weight if m.id not in ids]
+
+
+async def list_openrouter_models() -> list[ModelInfo]:
+    fetched = await _openrouter_catalog()
+    return merge_custom(await custom_models(), fetched)
 
 
 async def list_models(provider: Provider) -> list[ModelInfo]:
@@ -127,6 +207,9 @@ async def catalog() -> ModelsResponse:
 async def resolve(provider_id: str | None, model: str | None) -> tuple[ProviderId, str]:
     provider = await get_provider(provider_id or settings.llm_provider)
     model = model or provider.default_model
+    # a saved model works even while the catalog cannot be fetched
+    if provider.id == "openrouter" and provider.api_key and await _custom_model(model):
+        return provider.id, model
     try:
         models = await list_models(provider)
     except UpstreamError as exc:
@@ -139,8 +222,18 @@ async def resolve(provider_id: str | None, model: str | None) -> tuple[ProviderI
 async def context_window(provider_id: ProviderId, model: str) -> int | None:
     if provider_id == "ollama":
         return settings.ollama_context_length
+    if custom := await _custom_model(model):
+        return custom.context_length
     try:
         models = await list_openrouter_models()
     except UpstreamError:
         return None
     return next((m.context_length for m in models if m.id == model), None)
+
+
+async def supports_tools(provider_id: ProviderId, model: str) -> bool:
+    # every non-custom model offered is tool capable
+    if provider_id != "openrouter":
+        return True
+    custom = await _custom_model(model)
+    return custom is None or custom.supports_tools

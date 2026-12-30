@@ -11,7 +11,11 @@ async def test_context_window_is_unknown_when_the_catalog_fails(monkeypatch):
     async def fail():
         raise UpstreamError("Could not load the OpenRouter model list")
 
+    async def no_custom():
+        return []
+
     monkeypatch.setattr(catalog, "list_openrouter_models", fail)
+    monkeypatch.setattr(catalog, "custom_models", no_custom)
     assert await catalog.context_window("openrouter", "qwen/x") is None
 
 
@@ -41,7 +45,7 @@ OPENROUTER = {
 
 
 def test_openrouter_filter_sort_and_free_flag():
-    models = catalog.parse_openrouter_models(OPENROUTER)
+    models = catalog.parse_openrouter_catalog(OPENROUTER).open_weight
 
     assert [(m.id, m.free) for m in models] == [
         ("deepseek/x:free", True),

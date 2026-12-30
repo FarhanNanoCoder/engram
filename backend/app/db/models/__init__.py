@@ -1,6 +1,7 @@
 from app.db.models.base import Base
 from app.db.models.conversation import Conversation, Message, ToolExecution
 from app.db.models.credential import ProviderCredential
+from app.db.models.custom_model import CustomModel
 from app.db.models.document import Document, DocumentChunk, IngestionJob
 from app.db.models.enums import (
     DocumentStatus,
@@ -15,6 +16,7 @@ from app.db.models.mcp_server import McpServer
 __all__ = [
     "Base",
     "Conversation",
+    "CustomModel",
     "Document",
     "DocumentChunk",
     "DocumentStatus",

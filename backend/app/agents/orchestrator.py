@@ -13,7 +13,7 @@ from app.agents.events import TurnRecorder
 from app.agents.llm import create_llm
 from app.agents.memory import load_history
 from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
-from app.agents.providers.catalog import context_window, resolve
+from app.agents.providers.catalog import context_window, resolve, supports_tools
 from app.agents.think import strip_think
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
@@ -98,6 +98,7 @@ class ChatOrchestrator:
         # these open their own short sessions, so run them before this one takes a connection
         provider, model = await resolve(request.provider, request.model)
         window = await context_window(provider, model)
+        use_tools = await supports_tools(provider, model)
         loop = await self._loop_for(provider, model)
         history, history_total = await self._history(session, request.conversation_id)
         messages = [
@@ -152,7 +153,7 @@ class ChatOrchestrator:
             )
         try:
             # no session is open while the model and tools run
-            await loop.run(messages, ctx, window, turn)
+            await loop.run(messages, ctx, window, turn, use_tools)
             # past this point a disconnect must not interrupt the write
             turn.committing = True
             return await save()

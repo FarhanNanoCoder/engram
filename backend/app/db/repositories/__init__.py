@@ -1,5 +1,6 @@
 from app.db.repositories.chunk import ChunkRepository
 from app.db.repositories.conversation import ConversationRepository
+from app.db.repositories.custom_model import CustomModelRepository
 from app.db.repositories.document import DocumentRepository
 from app.db.repositories.ingestion_job import IngestionJobRepository
 from app.db.repositories.mcp_server import McpServerRepository
@@ -10,6 +11,7 @@ from app.db.repositories.tool_execution import ToolExecutionRepository
 __all__ = [
     "ChunkRepository",
     "ConversationRepository",
+    "CustomModelRepository",
     "DocumentRepository",
     "IngestionJobRepository",
     "McpServerRepository",
