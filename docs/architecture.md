@@ -3,8 +3,8 @@
 For the end-to-end flow of an upload and a chat message, see [pipeline.md](pipeline.md).
 
 A guide to how Engram works, part by part. The code is the source of truth; paths point you to it.
-Product requirements live in [prd.md](prd.md). Deep dives: [model providers](model-providers.md) and
-[MCP servers](mcp.md).
+Product requirements live in [prd.md](prd.md). Deep dives: [streaming chat](streaming.md),
+[model providers](model-providers.md) and [MCP servers](mcp.md).
 
 Contents: [mental model](#1-what-engram-is) · [system](#2-system-overview) ·
 [runtime](#3-runtime-and-deployment) · [backend](#4-backend-layers) · [ingestion](#5-ingestion) ·
@@ -38,7 +38,7 @@ PostgreSQL holds facts (documents, jobs, chats). Qdrant holds vectors and chunk 
                         +----------------------------+
                         |          Browser           |
                         +-------------+--------------+
-                                      | HTTP, REST /api/v1
+                                      | HTTP, REST /api/v1 (chat: SSE)
                         +-------------v--------------+
                         |          frontend          |   dev:  Vite dev server  :5173
                         |  React 19 + shadcn/ui SPA  |   prod: nginx            :3000 -> :80
@@ -125,10 +125,15 @@ a proxy in front.
 ```
  request
    |
+   +-- /api/v1/chat/stream --> backend:8000   no buffering, no cache, HTTP/1.1
    +-- /api/*     --> backend:8000   (name looked up again every 10 s, so a new container is found)
    +-- /assets/*  --> file or 404    Cache-Control: public, max-age=31536000, immutable
    +-- the rest   --> file or index.html                        Cache-Control: no-cache
 ```
+
+The chat stream has its own `location`. With buffering on, nginx would hold the events back and the
+answer would arrive in one lump. Both API locations allow 600 s between two reads; the stream sends a
+ping every 15 s, so a slow model does not trip it.
 
 Built asset names change with their content, so they can be cached for a year. `index.html` is always
 rechecked. Every response also gets `nosniff`, `X-Frame-Options: DENY` and a referrer policy.
@@ -184,13 +189,13 @@ use a repository straight from the route.
 | Path | Job |
 |---|---|
 | `main.py` | app setup: middleware, CORS, error handlers, ensure the Qdrant collection |
-| `api/` | routes, `dependencies.py`, `middleware.py` (request id, latency, origin check, body limit) |
+| `api/` | routes, `dependencies.py`, `middleware.py` (request id, latency, origin check, body limit; all plain ASGI, so streams and disconnects pass through) |
 | `schemas/` | request and response models |
 | `core/` | `config`, `logging`, `exceptions`, `crypto`, `tokens`, `text`, `observability` |
 | `db/` | `session.py`, `models/`, `repositories/`, `migrations/` |
 | `ingestion/` | `service` (register, retry, delete), `pipeline`, `parsers/`, `chunkers/`, `embedding`, `sources` (GitHub) |
 | `retrieval/` | `vector_store` (Qdrant), `retriever` (dedupe), `service`, `context` (builds `<source>` blocks) |
-| `agents/` | `orchestrator`, `agent_loop`, `budget`, `tools/`, `chains/`, `providers/`, prompts, memory, citations, `think`, `context_usage` |
+| `agents/` | `orchestrator`, `agent_loop`, `budget`, `tools/`, `chains/`, `providers/`, prompts, memory, citations, `think`, `context_usage`, `llm`, `events` (live events and trace) |
 | `mcp/` | `client`, `service`, `naming`, `headers`, `results` |
 | `workers/` | `ingestion_worker` |
 
@@ -408,49 +413,60 @@ Retrieval uses no chat model, so you can test it on its own. Code: `retrieval/`.
 
 ## 8. Chat and the agent turn
 
-`POST /chat` with `{message, conversation_id?, repository_id?, document_id?, provider?, model?}`.
+Two routes run the same turn. Both take
+`{message, conversation_id?, repository_id?, document_id?, provider?, model?}`.
+
+- `POST /chat/stream` sends progress as it happens (Server-Sent Events). The web UI uses this one.
+- `POST /chat` returns one `ChatResponse` at the end.
+
+Event shapes are in [streaming.md](streaming.md).
 
 ```
- Browser          Orchestrator                 PostgreSQL          Model / tools
-    |                  |                           |                     |
-    |-- POST /chat --->|                           |                     |
-    |                  |   PHASE 1: prepare (short sessions)             |
-    |                  | resolve provider, model, key -- unknown: 422    |
-    |                  | context window of that model                    |
-    |                  | MCP tool list ----------->|                     |
-    |                  | conversation exists? ---->|  unknown id: 404    |
-    |                  | history, message count -->|                     |
-    |                  |          (session closed) |                     |
-    |                  |                           |                     |
-    |                  |   PHASE 2: agent loop (no database session held)|
-    |                  | fit to budget, call model --------------------->|
-    |                  |<------------------------------- tool calls -----|
-    |                  | run tools --------------------------------------|
-    |                  | ... repeat ...                                  |
-    |                  |<------------------------------- answer ---------|
-    |                  |                           |                     |
-    |                  |   PHASE 3: save (one short transaction)         |
-    |                  | new chat: create it ----->|                     |
-    |                  | old chat: lock the row -->|  deleted: 404       |
-    |                  | messages + tool runs ---->|  commit             |
-    |<-- ChatResponse -|                           |                     |
+ Browser                 API / Orchestrator             Agent loop              LLM / tools
+    |                            |                           |                       |
+    |-- POST /chat/stream ------>|                           |                       |
+    |   fetch + ReadableStream   | PHASE 1: prepare          |                       |
+    |                            |  provider, model, window, tools?                  |
+    |                            |  history, MCP tool list   |                       |
+    |                            |  new chat: create and commit it                   |
+    |<== start ==================|                           |                       |
+    |                            | PHASE 2: run (no database session held)           |
+    |                            |-------------------------->|-- astream ----------->|
+    |<== thinking ===========================================|<- reasoning deltas ---|
+    |<== answer =============================================|<- text deltas --------|
+    |<== answer_reset =======================================|<- it asked for a tool-|
+    |<== tool_start =========================================|                       |
+    |                            |                           |-- run the tool ------>|
+    |<== tool_end ===========================================|<- result -------------|
+    |                            |                           |  ... next LLM call    |
+    |                            |<-- final answer ----------|                       |
+    |                            | PHASE 3: save messages + tool runs, one commit    |
+    |<== done {response} ========|                           |                       |
 ```
 
-A local model can take minutes, so no database connection is held while it thinks. Short sessions read
-the credential and the MCP tool list too. Code: `agents/orchestrator.py`.
+`---` is a call, `===` is an event on the open response. Events pass through a `TurnRecorder`
+(`agents/events.py`). It sends each one and also keeps the **trace**: the ordered list of thinking
+blocks and tool steps. `POST /chat` runs the same code with a recorder that sends nothing.
+
+A problem before `start` (bad model, unknown chat) or later in the run arrives as an `error` event
+with a status code, because the HTTP status is already 200. Invalid request bodies still get a normal
+HTTP error. An idle stream sends `: ping` every 15 s. Code: `api/routes/chat.py`,
+`agents/orchestrator.py`.
 
 ```
  messages = [system prompt + scope note, ...history, user message]
    |
+   +-- model has no tool support? --> run search_documentation once --> one LLM call, no tools
+   |
    v
  AgentLoop                              up to AGENT_MAX_ITERATIONS (5)   (agents/agent_loop.py)
    |    +----------------------------------------------------------------------+
-   |    |  fit to the token budget -> measure -> call the model                |
+   |    |  fit to the token budget -> measure -> stream the model              |
    |    |       |                                                              |
    |    |       +-- no tool calls? ---> strip <think> ---> answer (leave loop) |
    |    |       |                                                              |
    |    |       +-- tool calls: for each one                                   |
-   |    |              validate args -> run -> time it -> record the outcome   |
+   |    |              tool_start -> validate -> run -> time it -> tool_end    |
    |    |                 search_*  : RetrievalService, numbers the sources    |
    |    |                 summarize / analyze : extra model call (chain)       |
    |    |                 mcp_*     : open connection, call, close             |
@@ -462,7 +478,31 @@ the credential and the MCP tool list too. Code: `agents/orchestrator.py`.
 ```
 
 The backend drives the loop, so iterations, timeouts and errors are bounded and visible. A failing tool
-does not fail the chat: the model gets the error text and carries on. A failing model call returns 502.
+does not fail the chat: the model gets the error text and carries on. A failing model call returns 502
+(or an `error` event). Models without tool support (only custom OpenRouter models can be) get the
+search results written into the question instead.
+
+### Stop and disconnect
+
+```
+ Stop button / Esc / tab closed
+        |
+        v
+ browser aborts the fetch --> server sees the client has gone
+        |
+        +-- already saving?  --> let it finish (saved as a normal turn)
+        |
+        +-- otherwise        --> cancel the LLM call or tool
+                 |
+                 +-- stopped before the run began --> nothing about the turn is saved
+                 +-- stopped during the run       --> save question + partial answer + trace,
+                                                      meta.stopped = true
+```
+
+The turn runs in its own task with its own database session, so it can still save after the request is
+gone. A tool that was running is marked `failed` with "Stopped". A stopped turn with no answer text is
+saved as `_(stopped)_`. If a turn fails and this turn had just created the conversation, the empty
+conversation is deleted.
 
 ### Token budget (`agents/budget.py`)
 
@@ -481,16 +521,19 @@ what is sent. Saved chats stay whole.
 
 Things worth knowing:
 
-- **Nothing is saved until phase 3.** If the turn fails, there is no half-written conversation.
+- **Messages are saved only in phase 3** (or on Stop). A failed turn leaves no half-written messages.
+  A streaming turn does create a new conversation up front, and removes it again if the turn fails.
 - **Sources come from retrieval only**, never from model text. Summaries and MCP output are not citable.
 - **Citation cleanup** removes only citation-shaped markers. `items[0]` stays, and so does anything in
   code (backtick or `~~~` fences, indented blocks, inline code). Old `[n]` markers are removed from
   history before it is sent, so they cannot be reused.
 - **The request scope** (`repository_id`, `document_id`) is told to the model and also enforced in the tools.
-- **Assistant `meta`** holds `{sources, tool_executions, metadata}`, so a reload shows the same answer.
+- **Assistant `meta`** holds `{sources, tool_executions, metadata, trace, stopped}`, so a reload shows the
+  same answer, thinking and steps.
+- **Thinking** is shown and saved, but never sent back to the model. History is message text only.
 - **`/no_think`** is added to the system prompt for Ollama unless `OLLAMA_THINK=true`.
 - **Titles** are the first 60 characters of the first question.
-- Answers are returned whole. There is no streaming.
+- **Streamed text is a preview.** `done` carries the cleaned answer, and the UI swaps it in.
 
 ---
 
@@ -537,12 +580,35 @@ Chat and embeddings both speak the OpenAI API. Full details: [model-providers.md
 | Used for | chat (default) and embeddings (default) | chat only |
 | Chat endpoint | `OLLAMA_BASE_URL` + `/v1` | `OPENROUTER_BASE_URL` |
 | Default model | `qwen3:30b-a3b` | `qwen/qwen3-30b-a3b` |
-| Model list | `/api/tags`, embedding models hidden | `/models`, open-weight with tool support, cached 10 min |
+| Model list | `/api/tags`, embedding models hidden | your added models, then open-weight ones with tool support; cached 10 min |
 | Context window shown | `OLLAMA_CONTEXT_LENGTH` (32768) | the model's `context_length` |
 | Needs a key | no | yes |
 
 The UI picks provider and model per message. An unavailable provider is never swapped for another, so a
 local choice never silently goes to the cloud.
+
+### Custom OpenRouter models
+
+In Settings you can add any OpenRouter model by id, with an optional display name. It needs an
+OpenRouter key. The id is checked against OpenRouter's full list, and its capabilities are stored in
+`custom_models`. Added models come first in the model picker and skip the open-weight filter.
+
+A model without tool support still works: the backend searches the documents with your message first,
+puts the results into the question, and calls the model once without tools.
+
+### Reasoning (live thinking)
+
+```
+ stream chunk
+   |-- delta.reasoning / delta.reasoning_content  (Ollama, OpenRouter) --> thinking
+   +-- delta.content --> ThinkSplitter --+-- inside <think>...</think> --> thinking
+                                         +-- outside ------------------> answer
+```
+
+`ChatOpenAI` drops the reasoning field, so `agents/llm.py` uses a small subclass that keeps it.
+`agents/think.py` splits inline `<think>` tags, even when a tag is cut across two chunks. Some
+OpenRouter models reason only when asked; for those Engram sends `reasoning: {enabled: true}`. Models
+that do not reason simply produce no thinking.
 
 ### Where the OpenRouter key comes from
 
@@ -685,6 +751,17 @@ average latency). Older messages without this data are fine.
                          | error, duration_ms     |
                          +------------------------+
 
+ +-------------------------+
+ | custom_models           |
+ |-------------------------|
+ | id                PK    |
+ | provider, model_id      |  (unique together)
+ | display_name            |
+ | context_length, free    |
+ | supports_tools          |
+ | supports_reasoning      |
+ +-------------------------+
+
  +-------------------------+        +-----------------------------------------+
  | provider_credentials    |        | mcp_servers                             |
  |-------------------------|        |-----------------------------------------|
@@ -695,14 +772,16 @@ average latency). Older messages without this data are fine.
                                     +-----------------------------------------+
 ```
 
-Deleting a document or conversation cascades to its rows. The last two tables stand alone.
+Deleting a document or conversation cascades to its rows. The last three tables stand alone.
+An assistant message keeps its sources, trace and stopped flag in `messages.meta`.
 
 - Primary keys are UUIDs, except `provider_credentials.provider`.
 - All tables except `document_chunks` have `created_at`. `documents`, `ingestion_jobs`, `conversations`,
-  `provider_credentials` and `mcp_servers` also have `updated_at`.
+  `provider_credentials`, `mcp_servers` and `custom_models` also have `updated_at`.
 - Enums are stored as strings (`db/models/enums.py`): `SourceType` (`pdf`, `markdown`, `text`, `code`,
   `github`), `DocumentStatus`, `JobStatus`, `JobStage`, `McpTransport`, `McpStatus`.
-- Migrations: `0001_initial`, `0002_provider_credentials`, `0003_mcp_servers`.
+- Migrations: `0001_initial`, `0002_provider_credentials`, `0003_mcp_servers`,
+  `0004_custom_models`.
 
 ---
 
@@ -725,6 +804,7 @@ All routes are under `/api/v1` (`API_PREFIX`). Interactive docs: http://localhos
 | POST | `/ingestion/{job_id}/retry` | | 202 `JobOut` |
 | POST | `/search` | `SearchRequest` | `{results, count, latency_ms}` |
 | POST | `/chat` | `ChatRequest` | `ChatResponse` |
+| POST | `/chat/stream` | `ChatRequest` | `text/event-stream` ([events](streaming.md)) |
 | GET | `/conversations` | | `ConversationOut[]` |
 | POST | `/conversations` | `{title?}` | 201 `ConversationOut` |
 | GET | `/conversations/{conversation_id}` | | `ConversationDetail` (messages, tool runs) |
@@ -732,6 +812,10 @@ All routes are under `/api/v1` (`API_PREFIX`). Interactive docs: http://localhos
 | GET | `/settings/providers` | | `ProviderCredentialOut[]` |
 | PUT | `/settings/providers/{provider}` | `{api_key}` | `ProviderCredentialOut` (only `openrouter`) |
 | DELETE | `/settings/providers/{provider}` | | 204 |
+| GET | `/settings/models` | | `CustomModelOut[]` |
+| POST | `/settings/models` | `{provider: "openrouter", model_id, display_name?}` | 201 `CustomModelOut`, 409 if added, 422 |
+| PATCH | `/settings/models/{id}` | `{display_name}` | `CustomModelOut` |
+| DELETE | `/settings/models/{id}` | | 204 |
 | GET | `/mcp/servers` | | `McpServerOut[]` |
 | POST | `/mcp/servers` | `McpServerCreate` | 201 `McpServerOut` |
 | PATCH | `/mcp/servers/{server_id}` | `McpServerUpdate` | `McpServerOut` |
@@ -763,13 +847,14 @@ React 19, TypeScript, Vite, Tailwind 4, shadcn/ui, React Query, React Router, `m
  hooks/            one React Query hook per query or mutation; keys in queryKeys.ts
     |
  api/              typed functions per resource; client.ts does fetch and errors (ApiError)
+    |              chatStream.ts + sse.ts read the chat event stream
     |
  FastAPI           VITE_API_BASE_URL
 
  shared:  components/ (app widgets)   components/ui/ (shadcn)   components/layout/   types/api.ts
 ```
 
-Server data lives in the React Query cache; there is no other global store. Lists poll while work is in
+Server data lives in the React Query cache. The one other store is the live chat turn (below). Lists poll while work is in
 progress: documents and jobs every 2 s (jobs drop to 15 s when idle), health every 15 s.
 
 ### Layout
@@ -807,10 +892,30 @@ Docked panels remember whether they were open (`localStorage`).
   servers) or Ctrl/Cmd+Shift+M. See [mcp.md](mcp.md).
 - On small screens the left sidebar opens from a top bar.
 
+### Streaming a chat turn
+
+```
+ ChatView --> useChat --> turnStore.startTurn --> chatStream (fetch) --> sse parser
+                              |                                             |
+                              |<------------- turnReducer.applyEvent <------+
+                              v
+               MessageBubble: TraceTimeline (ThinkingBlock, ToolStep) + answer text
+                              |
+                              v  on done / stop
+               write the two messages into the React Query cache, drop the live turn
+```
+
+`features/chat/stream/turnStore.ts` holds one live turn per thread, outside React, so switching threads
+does not lose it. Text deltas repaint at most once per frame. `turnReducer.ts` is a pure function from
+event to state. `features/chat/trace/` draws the timeline, live or from saved `meta.trace`. Old
+messages without a trace are built from `tool_executions`.
+
 ### Behaviour worth knowing
 
-- **Pending messages** are read from React Query's mutation state (`hooks/useChat.ts`), so switching
-  threads does not lose a waiting question or its error. Drafts are kept per thread (`chat/drafts.ts`).
+- **Custom models** are managed on the Settings page (`features/settings/CustomModelsCard`). The model
+  picker lists them first, under "Your models".
+- **Stop** is a button in the composer, or Esc. Reloading or closing the tab also stops the turn.
+- **New chats** get their URL as soon as `start` arrives. Drafts are kept per thread (`chat/drafts.ts`).
 - **Composer**: a counter appears from 3600 characters. Send is disabled above 4000; text is never cut.
 - **Errors**: an `ErrorBoundary` in `AppShell` catches page crashes. If a page chunk is missing (after a
   new deploy) it reloads once.
@@ -886,9 +991,10 @@ If you rotate `SECRET_KEY`, stored keys and headers can no longer be read. Enter
 
 - JSON logs on stdout (`core/logging.py`), one `event` per line. Follow them with `make logs`.
 - Every HTTP request logs `http_request` and returns `X-Request-ID` and `X-Response-Time-ms`.
+  For a stream, that time is until the response starts, not until the answer ends.
   The request id appears in that line, not in other log events.
 - Useful events: `ingestion_stage`, `ingestion_completed`, `ingestion_failed`, `stale_jobs_requeued`,
-  `retrieval`, `tool_execution`, `chat_completed`, `mcp_connect_failed`.
+  `retrieval`, `tool_execution`, `chat_completed`, `chat_stream_failed`, `mcp_connect_failed`.
 - Each answer carries `latency_ms`, `llm_latency_ms`, `retrieval_latency_ms`, `prompt_tokens`,
   `completion_tokens` and `iterations`. Tool runs store `duration_ms` in `tool_executions`.
 - `GET /health` reports `degraded` if Postgres, Qdrant or Ollama is down (Ollama is checked even if you
@@ -981,7 +1087,12 @@ The `local` section points at `localhost` (Postgres on 5433). Switch back to the
 Limits today:
 
 - Single user, no authentication, no SSRF allowlist for MCP URLs.
-- No streaming; a local model can take a while to answer.
+- A local model can take a while to answer. Streaming shows progress; it does not make it faster.
+- `[n]` markers show as plain text while streaming. They become buttons, with sources, at `done`.
+- Stopping before the run begins saves nothing from the turn.
+- A stopped turn counts tokens only for LLM calls that had finished, often zero.
+- OpenRouter models that reason only when asked are asked to. Reasoning tokens may be billed.
+- A stopped tool is saved in `tool_executions` with `duration_ms` 0; the trace has the real time.
 - Token counts are `tiktoken` estimates, not the model's own tokenizer. The budget is built on them.
 - PDF page numbers are not stored; citations use line numbers in the extracted text.
 - An MCP server marked `error` stays off until you refresh it.
@@ -994,5 +1105,5 @@ Limits today:
 - `GET /documents` runs one job query per document.
 - Only `github.com` repositories; no other Git hosts.
 
-Possible next steps: hybrid keyword search, a reranker, streaming, auth and multi-tenancy, an MCP URL
+Possible next steps: hybrid keyword search, a reranker, auth and multi-tenancy, an MCP URL
 allowlist, OpenTelemetry export.

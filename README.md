@@ -6,6 +6,8 @@ AI engineering knowledge assistant. Ingest docs, source files and public GitHub 
 - **Worker**: Postgres-backed job queue (`SKIP LOCKED`): parse, chunk, embed, index
 - **Frontend**: React 19, TypeScript, Vite, Tailwind, shadcn/ui, React Query
 - **Models**: local Ollama by default, open-weight OpenRouter models optional
+- **Live thinking**: watch reasoning, tool steps and the answer stream in, and stop any time ([streaming](docs/streaming.md))
+- **Custom models**: add any OpenRouter model by id on the Settings page
 
 ## Quick start
 
@@ -45,6 +47,7 @@ To run without Docker for the app itself, see [running without Docker](docs/arch
 
 - [Architecture](docs/architecture.md): start here
 - [Pipeline](docs/pipeline.md): how a file is indexed and a question is answered, step by step
+- [Streaming chat](docs/streaming.md)
 - [Model providers](docs/model-providers.md)
 - [MCP servers](docs/mcp.md)
 - [PRD](docs/prd.md)

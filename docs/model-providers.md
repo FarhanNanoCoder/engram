@@ -4,7 +4,7 @@ Engram runs chat and embeddings against OpenAI-compatible endpoints. Two chat pr
 
 | Role | Default | Alternative |
 |---|---|---|
-| Chat | Ollama (local) `qwen3:30b-a3b` | OpenRouter, open-weight models only |
+| Chat | Ollama (local) `qwen3:30b-a3b` | OpenRouter: open-weight models, plus any model you add |
 | Embeddings | Ollama (local) `qwen3-embedding:0.6b`, 1024 dims | any OpenAI-compatible `/v1/embeddings` |
 
 Ollama runs natively on the host (Metal GPU); containers reach it at `http://host.docker.internal:11434`.
@@ -74,7 +74,7 @@ ChatMetadata + provider: string
 
 Unknown provider, unavailable provider, or model not in that provider's list → 422 `{"detail": ...}`. The selected model is used for the whole turn, including `summarize_document` and `analyze_code` chains.
 
-Qwen3 may emit `<think>…</think>`; it is stripped from the final answer.
+Qwen3 may emit `<think>…</think>`; it is shown as live thinking ([streaming.md](streaming.md)) and stripped from the final answer.
 
 ## Qdrant dimension changes
 
@@ -112,8 +112,8 @@ Users add OpenRouter models by id from the UI (Settings → OpenRouter models), 
 - The id is checked against OpenRouter's **full** model list (`GET {OPENROUTER_BASE_URL}/models`, cached 10 min, not the open-weight filter). Unknown id → 422 "Model not found on OpenRouter". Format: `vendor/name[:tag]`, max 200 chars.
 - Stored capabilities from the catalog at add time: `context_length`, `supports_tools`, `supports_reasoning`, `free`. Refreshed whenever the catalog is fetched.
 - Models without tool support still work: the backend runs `search_documentation` with the user message first (request scope applied), puts the results in context, and asks the model once without tools. The trace shows that search step. The UI marks such models "no tools".
-- Reasoning models stream their thinking through the same `reasoning` path as other OpenRouter models.
-- `resolve(provider, model)` accepts a model if it is in the custom list or in the catalog.
+- Reasoning models stream their thinking through the same `reasoning` path as other OpenRouter models. Models whose catalog entry says reasoning is off by default get `reasoning: {enabled: true}` (may bill tokens).
+- `resolve(provider, model)` accepts a model if it is in the custom list or in the open-weight catalog. A custom model is accepted even while the catalog cannot be fetched.
 
 Table `custom_models`: `id` (uuid), `provider` (`openrouter`), `model_id`, `display_name` (nullable), `context_length`, `supports_tools`, `supports_reasoning`, `free`, `created_at`, `updated_at`; unique (`provider`, `model_id`). Migration `0004_custom_models`.
 

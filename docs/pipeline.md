@@ -2,7 +2,7 @@
 
 This is the end-to-end story: how your files become searchable, and what happens between pressing
 Enter and reading the answer. For the component-by-component reference, see
-[architecture.md](architecture.md).
+[architecture.md](architecture.md). The event shapes are in [streaming.md](streaming.md).
 
 Contents: [big picture](#1-the-big-picture) · [words](#2-words-used-here) ·
 [ingestion](#part-a-how-knowledge-gets-in) · [one chat message](#part-b-one-chat-message-end-to-end) ·
@@ -215,41 +215,47 @@ The turn has three phases. Only the first and last touch the database for long e
 ```
  Browser        API / Orchestr.     Postgres       Chat model     Qdrant+Embed      MCP server
     |                  |                |               |               |                |
-    |- 1 POST /chat -->|                |               |               |                |
+    |- 1 POST /chat/stream ->           |               |               |                |
     |                  |  === PHASE 1: prepare (short sessions) ===     |                |
     |                  | 2 provider, model, key, context window         |                |
-    |                  |- 3 exists? --->|               |               |                |
+    |                  |- 3 exists? --->|  (new chat: create it)        |                |
     |                  |- 4 history --->|               |               |                |
     |                  | 5 build the prompt             |               |                |
     |                  |- 6 MCP list -->|               |               |                |
+    |<= start =========|                |               |               |                |
     |                  |                |               |               |                |
     |                  |  === PHASE 2: agent loop, no session held ===  |                |
-    |                  |- 7 fit to budget, send ------->|               |                |
-    |                  |< call search_documentation ----|               |                |
+    |                  |- 7 fit to budget, stream ----->|               |                |
+    |<= thinking ======|<- reasoning deltas ------------|               |                |
+    |                  |<- call search_documentation ---|               |                |
+    |<= tool_start ====|                |               |               |                |
     |                  |- 8 embed query, vector search ---------------->|                |
-    |                  |< chunks ---------------------------------------|                |
+    |                  |<- chunks --------------------------------------|                |
     |                  |- 8 or, MCP tool: connect, tools/call, close ------------------->|
-    |                  |< result text ---------------------------------------------------|
+    |                  |<- result text --------------------------------------------------|
+    |<= tool_end ======|                |               |               |                |
     |                  |- 9 messages + tool result ---->|               |                |
-    |                  |< answer, or more tools --------|               |                |
-    |                  |                |               |               |                |
+    |<= thinking ======|<- answer, or more tools -------|               |                |
+    |<= answer ========|                |               |               |                |
     |                  | 10 measure context, clean answer, number sources                |
     |                  |                |               |               |                |
     |                  |  === PHASE 3: save ===         |               |                |
     |                  |- 11 lock, save>|               |               |                |
-    |< 12 response ----|                |               |               |                |
+    |<= 12 done =======|                |               |               |                |
     |- 13 GET /conversations/{id} ----->|               |               |                |
 ```
 
-Numbers match the steps below. Step 13 goes through the API, which reads Postgres. Nothing is
-streamed and nothing is saved until step 11. The browser waits for the whole answer. No database
-connection is held while the model thinks, which can take minutes.
+Numbers match the steps below. `<=` is an event on the open response (Server-Sent Events). Step 13
+goes through the API, which reads Postgres. Messages are saved at step 11 (or when you press Stop). No
+database connection is held while the model thinks, which can take minutes. `POST /chat` runs the same
+steps without events and replies once at the end.
 
 ### Step 1. You press Enter (`frontend/src/features/chat/`)
 
 `ChatComposer` trims the text (Shift+Enter is a new line). From 3600 characters it shows a counter, and
-above 4000 Send is disabled. `ChatView.send` adds the chosen provider and model, and `useChat` calls
-`POST /api/v1/chat` (`frontend/src/api/chat.ts`).
+above 4000 Send is disabled. `ChatView.send` adds the chosen provider and model, and `useChat` starts a
+live turn (`features/chat/stream/turnStore.ts`) that calls `POST /api/v1/chat/stream`
+(`frontend/src/api/chatStream.ts`).
 
 ```json
 { "message": "Where is the access token validated?",
@@ -259,9 +265,9 @@ above 4000 Send is disabled. `ChatView.send` adds the chosen provider and model,
 ```
 
 Your bubble and a "Thinking with ..." indicator appear at once, and stay even if you switch threads and
-come back. The route (`api/routes/chat.py`) checks
-the shape (message 1 to 4000 characters) and hands over to `ChatOrchestrator.chat`
-(`agents/orchestrator.py`).
+come back. Send turns into Stop (Esc works too). The route (`api/routes/chat.py`) checks the shape
+(message 1 to 4000 characters) and runs `ChatOrchestrator.chat` (`agents/orchestrator.py`) in its own
+task, forwarding each event.
 
 ### Step 2. Which model, which key (`agents/providers/`)
 
@@ -285,8 +291,9 @@ budget needs it. See [model-providers.md](model-providers.md).
 
 ### Step 3. Conversation (`orchestrator.py`)
 
-An unknown `conversation_id` returns 404. A new chat has no row yet: it is created at step 11, titled
-with the first 60 characters of your message.
+An unknown `conversation_id` is a 404. A new chat is created right after step 6, titled with the first 60
+characters of your message, so the `start` event can carry its id and the browser can open its URL.
+If the turn then fails, the empty chat is deleted. `POST /chat` creates it at step 11 instead.
 
 ### Step 4. Memory (`agents/memory.py`)
 
@@ -365,7 +372,7 @@ See [mcp.md](mcp.md).
       fit to budget       add "tool budget is used up,            |
             |             answer now", fit to budget              |
             v                      v                              |
-     call the LLM          call LLM WITHOUT tools                 |
+     stream the LLM        stream LLM WITHOUT tools               |
      with tools                    |                              |
             |                      |                              |
      tool calls asked? -- yes --> run each tool, append result ---+
@@ -387,6 +394,52 @@ a `ToolMessage`, matched to its request. A failing tool does not fail the chat: 
 `Error: ...` and carries on. That covers bad arguments, unknown tool names and crashes.
 
 Calls use `LLM_TEMPERATURE` (0.1), `LLM_TIMEOUT_SECONDS` (180) and `LLM_MAX_RETRIES` (2).
+
+### Step 7, what is sent while it runs (`agents/events.py`)
+
+```
+ LLM call (astream), chunk by chunk
+   |  reasoning field, or text inside <think> ----------> thinking {step, delta}
+   |  other text ---------------------------------------> answer {delta}
+   |  call ended and asked for a tool, text was sent ---> answer_reset {}
+   v
+ each tool
+   |  before it runs -----------------------------------> tool_start {id, tool, input, step}
+   |  after it returns ---------------------------------> tool_end {status, duration_ms, ...}
+   v
+ next LLM call ... then curate and save ----------------> done {response}
+```
+
+`answer_reset` means "that was not the answer after all": the text moves into the thinking block. The
+same happens if a `</think>` shows up with no opening tag. The same events build the saved `trace`.
+Chain calls inside `summarize_document` and `analyze_code` are not streamed.
+
+### Step 7, other path: a model without tools
+
+Some custom OpenRouter models cannot call tools. For them there is no loop.
+
+```
+ your message (first 2000 chars) --> search_documentation (scope applies)
+        |                              tool_start ... tool_end
+        v
+ your question + the search results, written as one user message
+        |
+        v
+ one LLM call, no tools --> answer   (thinking and answer events as usual)
+```
+
+The search always runs, even for "hello". There is one search and one LLM call. MCP tools are not used.
+
+### Step 7, pressing Stop
+
+```
+ Stop --> browser aborts the fetch --> server cancels the LLM call or tool
+                                             |
+          save question + partial answer + trace, meta.stopped = true   (no done event)
+```
+
+Stop before the run starts saves nothing from the turn. Once saving has begun, it finishes normally.
+The browser keeps the partial turn on screen and re-reads the chat a few times to get the saved copy.
 
 ### Built-in tools: when and what
 
@@ -489,7 +542,7 @@ writes the answer or asks for another tool (for example a second search with bet
 ### Step 10. Curating the answer
 
 ```
- raw model text
+ raw model text (the last LLM call)
    |  strip_think        remove <think>...</think> reasoning           agents/think.py
    v
  sources = every chunk SHOWN to the model, numbered 1..n in first-seen order
@@ -500,7 +553,8 @@ writes the answer or asks for another tool (for example a second search with bet
  final answer + sources list
 ```
 
-The model writes only the `[n]` markers. The sources list (file, lines, score, first 300 characters)
+The streamed text was raw. `done` carries this cleaned answer and the UI swaps it in, so `[n]` become
+clickable only then. The model writes only the `[n]` markers. The sources list (file, lines, score, first 300 characters)
 is built by the backend from retrieval results, so a source is never made up. Two honest limits:
 
 - The list holds every chunk the model was shown, even ones it did not cite.
@@ -538,7 +592,8 @@ breakdown. See [context utilization](architecture.md#12-context-utilization).
  conversations      new chat: create it
                     existing chat: read it again and lock the row  (deleted meanwhile -> 404)
  messages           user:      your question
-                    assistant: cleaned answer + meta {sources, tool_executions, metadata}
+                    assistant: cleaned answer + meta {sources, tool_executions, metadata,
+                                                      trace, stopped}
  tool_executions    one row per tool run: name, input, output_summary, status, error, duration_ms
  conversations      updated_at (title if it had none)
                     ------------------------------------- one commit
@@ -546,21 +601,22 @@ breakdown. See [context utilization](architecture.md#12-context-utilization).
 
 `metadata` holds provider, model, timings (`latency_ms`, `llm_latency_ms`, `retrieval_latency_ms`),
 `prompt_tokens` and `completion_tokens` (the provider's own counts, summed over all calls),
-`iterations`, and `context`. If anything failed earlier, nothing at all is saved.
+`iterations`, and `context`. If anything failed earlier, no messages are saved. A stopped turn counts
+tokens only for calls that had finished.
 
 ### Step 12 and 13. The screen (`frontend/src/features/chat/`)
 
-The browser receives `ChatResponse`, then reloads the conversation and renders from the saved `meta`,
-so a page refresh shows exactly the same thing. If you are still on the new-chat screen, it moves you to
-the new thread.
+The browser gets the `done` event, puts the two messages into its cache, then reloads the conversation
+and renders from the saved `meta`, so a page refresh shows the same thing, thinking and steps included.
+On the new-chat screen it already moved you to the new thread at `start`.
 
 ```
  +-------------------------------------------------------------+---------------------------+
  |                                   [ your question bubble ]  | Context        (panel)    |
  |                                                             |   used / window  percent  |
- | answer text, [1] [2] are buttons       AnswerMarkdown       |   stacked bar + legend    |
- | Sources: cards with location, score    SourceList           |   history: X of Y msgs    |
- | > Tool executions (1): input, status   ToolTrace            |   latest turn             |
+ | thinking blocks and tool steps         TraceTimeline        |   stacked bar + legend    |
+ | answer text, [1] [2] are buttons       AnswerMarkdown       |   history: X of Y msgs    |
+ | Sources: cards with location, score    SourceList           |   latest turn             |
  | model  time  tokens  chunks            ChatMetaBar          |   thread totals           |
  +-------------------------------------------------------------+---------------------------+
 ```
@@ -598,7 +654,25 @@ counts come from running the chunker and counter on the sample files.
  LLM call 2  -->  answer
 ```
 
-One search was enough, so the turn has 2 iterations. Answer (example):
+One search was enough, so the turn has 2 iterations.
+
+What the browser sees. The times are **examples**, measured once on a local `qwen3:30b-a3b`:
+
+```
+  time     event            what is on screen
+  ~0 s     start            the new chat gets its URL
+  0.4 s    thinking ...     "Thinking..." block, text grows
+  ~10 s    tool_start       search step with a spinner
+  ~16 s    tool_end         step done, 5 chunks
+           thinking ...     second thinking block
+  ~28 s    answer ...       the answer types out
+  ~31 s    done             cleaned answer, [n] buttons, sources, meta bar
+```
+
+The first sign of life comes in under a second, though the whole turn takes about half a minute. As
+another example, a free OpenRouter Nemotron model finished a turn with two searches in about 25 s.
+
+Answer (example):
 
 > Every backend service validates access tokens itself, in the `require_auth` middleware [1]. It reads
 > the Bearer header, looks up the public key by `kid` in the JWKS document, verifies the RS256
@@ -677,7 +751,7 @@ Question: "Use the add tool to compute 17 + 25".
 What differs from a search turn:
 
 - No embedding and no Qdrant. `retrieval_latency_ms` is 0 and there are no sources or `[n]`.
-- The tool trace shows `mcp_calc_add` with an "MCP" badge, its input and duration.
+- The timeline shows an `mcp_calc_add` step with an "MCP" badge, its input and duration.
 - Context grows a little in `tool_definitions` (about 610 with this tool instead of 537) and
   `tool_results` is tiny (about 16). `used_tokens` is about 917.
 
@@ -686,7 +760,7 @@ What differs from a search turn:
 ## Failure paths
 
 ```
- POST /chat
+ POST /chat/stream   (before the stream opens: a normal HTTP error; after: an "error" event)
    |
    +- bad Host / Origin / too big ........... 400 / 403 / 413                     nothing saved
    +- provider down or model missing ........ 422 "Provider ... is unavailable"   nothing saved
@@ -706,10 +780,14 @@ What differs from a search turn:
    v
  save
    +- chat deleted while answering .......... 404                                 nothing saved
+
+ any time
+   +- Stop, tab closed, connection lost ..... no error        question + partial answer saved
 ```
 
 Problems that stop the model itself end the request. Problems inside a tool are reported to the model,
-so you still get an answer.
+so you still get an answer. In a stream the 4xx and 5xx codes arrive inside the `error` event, and a
+chat created by that turn is removed.
 
 - **Provider down.** The page shows an error with a Retry button. With Ollama as the chat provider,
   this check fails first, before any search.
@@ -726,7 +804,7 @@ so you still get an answer.
 ## Cheat sheet
 
 Latency figures are rough expectations for a local setup, **not measurements**. Your real numbers are
-in each answer's metadata, the Tool executions list and the logs (`make logs`).
+in each answer's metadata, the step timeline and the logs (`make logs`).
 
 | Stage | File | Key setting(s) | Rough latency |
 |---|---|---|---|
@@ -745,6 +823,7 @@ in each answer's metadata, the Tool executions list and the logs (`make logs`).
 | Build context | `retrieval/context.py` | `CONTEXT_TOKEN_BUDGET` | milliseconds |
 | MCP call | `mcp/client.py` | `MCP_TIMEOUT_SECONDS`, `MCP_MAX_RESULT_CHARS` | depends on the server |
 | Summarize / analyze | `agents/chains/` | same model as the chat | one extra LLM call |
+| Stream events | `agents/events.py`, `think.py` | (none) | as the model writes |
 | Curate answer | `agents/citations.py`, `think.py` | (none) | milliseconds |
 | Context measurement | `agents/context_usage.py` | `OLLAMA_CONTEXT_LENGTH` | milliseconds |
 | Save | `agents/orchestrator.py` | (none) | milliseconds |

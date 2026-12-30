@@ -20,7 +20,7 @@ A comment line `: ping` is sent every 15 s while idle. Response headers include 
 
 | Event | Data | When |
 |---|---|---|
-| `start` | `{conversation_id, provider, model, created: bool}` | first. A new conversation is created up front so the UI can navigate at once |
+| `start` | `{conversation_id, provider, model, created: bool}` | first (a turn that fails during setup sends only `error`). A new conversation is created up front so the UI can navigate at once |
 | `thinking` | `{step: int, delta: str}` | reasoning tokens. `step` increases each time a new thinking block starts (one per LLM call that reasons) |
 | `tool_start` | `{id, tool, input, step}` | the model asked for a tool; `id` = tool call id |
 | `tool_end` | `{id, tool, status: "completed"\|"failed", duration_ms, error, summary, retrieved_chunks}` | tool finished |
@@ -44,11 +44,14 @@ TraceItem = { type: "thinking", step: int, text: str, duration_ms: int }
 |---|---|
 | Ollama (Qwen3 and other thinking models) | separate reasoning field in the stream if present, otherwise inline `<think>…</think>` in content (the opening tag may be implicit). Split incrementally; tags can be split across chunks |
 | OpenRouter | `reasoning` delta field for reasoning models |
+| OpenRouter models with reasoning off by default | same, after Engram sends `reasoning: {enabled: true}` (may bill tokens) |
 | Models that don't reason | no `thinking` events |
+
+A model without tool support gets one forced `search_documentation` step (`id` = `forced_search`, `step` = 0) before its only LLM call.
 
 ## Stop and disconnect
 
-The client aborts the fetch (Stop button). The server notices the disconnect, cancels the LLM call or tool, and saves what it has: the user message, and an assistant message with the partial answer, trace and `meta.stopped = true`. A stopped turn with no answer text is saved as `_(stopped)_`.
+The client aborts the fetch (Stop button, Esc, or closing the tab). The server notices the disconnect, cancels the LLM call or tool, and saves what it has: the user message, and an assistant message with the partial answer, trace and `meta.stopped = true`. A stopped turn with no answer text is saved as `_(stopped)_`. A stop before the run begins saves nothing from the turn. A disconnect while the finished turn is being written does not interrupt the write.
 
 If the turn fails with `error` and the conversation was created by this turn and holds no messages, it is deleted.
 
