@@ -139,8 +139,16 @@ export function stopTurn(key: string) {
   entry.controller.abort();
   entry.turn = endTurn(entry.turn, 'stopped', Date.now());
   changed();
-  // Stopped before `start`, the server saved nothing: the turn only lives here.
   if (entry.turn.started) void syncStopped(entry);
+  else refetchUnstarted(entry);
+}
+
+// `start` may have been sent and the turn saved without it reaching us. The delay lets the server notice the disconnect.
+function refetchUnstarted({ turn, deps }: Entry) {
+  setTimeout(() => {
+    void deps.client.invalidateQueries({ queryKey: queryKeys.conversations });
+    if (turn.conversationId) void deps.client.invalidateQueries({ queryKey: queryKeys.conversation(turn.conversationId) });
+  }, 1500);
 }
 
 // The server saves the partial turn only once it notices the disconnect.

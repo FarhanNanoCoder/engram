@@ -38,14 +38,19 @@ export function ThinkingBlock({ item }: { item: Thinking }) {
       <CollapsibleContent className="data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down overflow-hidden">
         <div
           ref={scroller}
-          className="border-primary/40 text-muted-foreground mt-1.5 max-h-48 overflow-y-auto border-l-2 pl-3 text-xs leading-6 wrap-anywhere whitespace-pre-wrap"
+          className="border-primary/40 text-muted-foreground mt-1.5 max-h-48 overflow-y-auto border-l-2 pl-3 space-y-1.5 text-sm leading-normal wrap-anywhere whitespace-pre-wrap"
           onScroll={({ currentTarget: box }) => {
             follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
           }}
           tabIndex={0}
           aria-live="off"
         >
-          {item.text.trim()}
+          {item.text
+            .trim()
+            .split(/\n\s*\n/)
+            .map((paragraph, position) => (
+              <p key={position}>{paragraph}</p>
+            ))}
         </div>
       </CollapsibleContent>
     </Collapsible>

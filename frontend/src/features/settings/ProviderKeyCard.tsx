@@ -48,7 +48,7 @@ export function ProviderKeyCard({ credential }: { credential: ProviderCredential
   }
 
   return (
-    <Card>
+    <Card id={`${provider}-key`} className="scroll-mt-4">
       <CardHeader>
         <CardTitle className="flex items-center gap-3">
           <span className="bg-primary/10 text-link flex size-10 items-center justify-center rounded-lg uppercase" aria-hidden="true">

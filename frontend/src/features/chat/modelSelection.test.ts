@@ -14,6 +14,9 @@ const provider = (id: ProviderId, ids: string[], available = true): ModelProvide
     context_length: null,
     supports_tools: null,
     free: true,
+    custom: false,
+    display_name: null,
+    supports_reasoning: null,
   })),
 });
 

@@ -61,7 +61,7 @@ export function MessageBubble({ message, waiting }: Props) {
         </Badge>
       )}
       <SourceList sources={sources} citation={citation} />
-      {metadata && <ChatMetaBar metadata={metadata} />}
+      {metadata && <ChatMetaBar metadata={metadata} stopped={stopped} />}
     </motion.article>
   );
 }

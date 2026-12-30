@@ -88,6 +88,21 @@ export interface ModelInfo {
   context_length: number | null;
   supports_tools: boolean | null;
   free: boolean;
+  custom: boolean;
+  display_name: string | null;
+  supports_reasoning: boolean | null;
+}
+
+export interface CustomModelOut {
+  id: string;
+  provider: 'openrouter';
+  model_id: string;
+  display_name: string | null;
+  context_length: number | null;
+  supports_tools: boolean | null;
+  supports_reasoning: boolean | null;
+  free: boolean;
+  created_at: string;
 }
 
 export interface ModelProvider {

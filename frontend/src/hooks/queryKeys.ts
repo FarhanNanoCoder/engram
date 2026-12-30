@@ -5,6 +5,7 @@ export const queryKeys = {
   conversation: (id: string) => ['conversation', id] as const,
   health: ['health'] as const,
   models: ['models'] as const,
+  customModels: ['custom-models'] as const,
   providerCredentials: ['provider-credentials'] as const,
   mcpServers: ['mcp-servers'] as const,
 };
