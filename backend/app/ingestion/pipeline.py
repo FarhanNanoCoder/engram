@@ -135,8 +135,9 @@ class IngestionPipeline:
             await stage(JobStage.INDEXING)
             points = [_point(document, c, v) for c, v in zip(chunks, vectors, strict=True)]
             with timer() as indexing:
-                await self._store.delete_document(document.id)
+                # upsert before pruning so a failed run never leaves the document without vectors
                 await self._store.upsert(points)
+                await self._store.delete_document(document.id, keep={p.id for p in points})
             log.info(
                 "ingestion_indexed",
                 extra={"job_id": str(job.id), "latency_ms": indexing.ms},

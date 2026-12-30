@@ -35,7 +35,7 @@ class VectorStore(Protocol):
 
     async def upsert(self, points: list[VectorPoint]) -> None: ...
 
-    async def delete_document(self, document_id: UUID) -> None: ...
+    async def delete_document(self, document_id: UUID, keep: set[str] | None = None) -> None: ...
 
     async def search(
         self,
@@ -128,13 +128,13 @@ class QdrantVectorStore:
                     ],
                 )
 
-    async def delete_document(self, document_id: UUID) -> None:
+    async def delete_document(self, document_id: UUID, keep: set[str] | None = None) -> None:
+        selector = _filter({"document_id": str(document_id)})
+        if keep:
+            selector.must_not = [models.HasIdCondition(has_id=list(keep))]
         with _upstream_errors():
             await self._client.delete(
-                self._collection,
-                points_selector=models.FilterSelector(
-                    filter=_filter({"document_id": str(document_id)})
-                ),
+                self._collection, points_selector=models.FilterSelector(filter=selector)
             )
 
     async def search(

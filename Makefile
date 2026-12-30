@@ -55,7 +55,7 @@ eval: ## Run retrieval evaluation
 
 test: ## Run backend unit tests and frontend checks
 	$(COMPOSE) run --rm --no-deps backend pytest tests/unit
-	$(MAKE) -C frontend typecheck lint
+	$(MAKE) -C frontend typecheck lint test
 
 shell: ## Open a shell in the backend container
 	$(COMPOSE) exec backend bash
