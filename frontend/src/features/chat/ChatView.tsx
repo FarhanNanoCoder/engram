@@ -5,20 +5,23 @@ import { ErrorBanner } from '../../components/ui/ErrorBanner/ErrorBanner';
 import { Spinner } from '../../components/ui/Spinner/Spinner';
 import { useChat } from '../../hooks/useChat';
 import { useConversation } from '../../hooks/useConversation';
+import { useModelSelection } from '../../hooks/useModelSelection';
 import type { ChatRequest } from '../../types/api';
 import { ChatComposer } from './ChatComposer';
 import { MessageList } from './MessageList';
+import { ModelPicker } from './ModelPicker';
 import styles from './ChatView.module.css';
 
 export function ChatView({ conversationId }: { conversationId?: string }) {
   const conversation = useConversation(conversationId);
   const chat = useChat();
+  const models = useModelSelection();
   const navigate = useNavigate();
   const messages = conversation.data?.messages ?? [];
   const pendingMessage = chat.isPending ? chat.variables.message : null;
 
   function send(payload: ChatRequest) {
-    chat.mutate(payload, {
+    chat.mutate({ ...payload, ...models.selection }, {
       onSuccess: (response) => {
         if (!conversationId) navigate(`/chat/${response.conversation_id}`);
       },
@@ -35,14 +38,21 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
             Answers are grounded in your indexed documents and repositories, with citations.
           </EmptyState>
         )}
-        <MessageList messages={messages} pendingMessage={pendingMessage} />
+        <MessageList
+          messages={messages}
+          pendingMessage={pendingMessage}
+          pendingModel={chat.variables?.model}
+        />
       </div>
       <div className={styles.footer}>
         <ErrorBanner error={chat.error}>
-          <Button onClick={() => chat.variables && send(chat.variables)}>Retry</Button>
+          <Button disabled={models.blocked} onClick={() => chat.variables && send(chat.variables)}>
+            Retry
+          </Button>
         </ErrorBanner>
+        <ModelPicker {...models} />
         <ChatComposer
-          disabled={chat.isPending}
+          disabled={chat.isPending || models.blocked}
           onSend={(message, repository_id) =>
             send({ conversation_id: conversationId, message, repository_id })
           }

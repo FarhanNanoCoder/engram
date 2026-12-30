@@ -5,6 +5,7 @@ import styles from './ChatMetaBar.module.css';
 export function ChatMetaBar({ metadata }: { metadata: ChatMetadata }) {
   return (
     <ul className={styles.bar} aria-label="Response metadata">
+      {metadata.provider && <li>{metadata.provider}</li>}
       <li>{metadata.model}</li>
       <li>{formatDuration(metadata.latency_ms)}</li>
       <li>

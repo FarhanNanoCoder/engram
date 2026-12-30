@@ -8,6 +8,7 @@ export interface Health {
   status: string;
   database: string | boolean;
   qdrant: string | boolean;
+  ollama?: string | boolean;
 }
 
 export interface JobOut {
@@ -79,11 +80,37 @@ export interface SearchResponse {
   latency_ms: number;
 }
 
+export type ProviderId = 'ollama' | 'openrouter';
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  context_length: number | null;
+  supports_tools: boolean | null;
+  free: boolean;
+}
+
+export interface ModelProvider {
+  id: ProviderId;
+  label: string;
+  available: boolean;
+  error: string | null;
+  default_model: string;
+  models: ModelInfo[];
+}
+
+export interface ModelsResponse {
+  default_provider: ProviderId;
+  providers: ModelProvider[];
+}
+
 export interface ChatRequest {
   conversation_id?: string;
   message: string;
   repository_id?: string;
   document_id?: string;
+  provider?: ProviderId;
+  model?: string;
 }
 
 export interface Source {
@@ -107,6 +134,7 @@ export interface ToolExecutionInfo {
 
 export interface ChatMetadata {
   model: string;
+  provider?: string;
   retrieval_count: number;
   tool_calls: string[];
   latency_ms: number;

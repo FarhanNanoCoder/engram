@@ -7,6 +7,7 @@ function describe(health: Health) {
   const down = [
     !isUp(health.database) && 'database',
     !isUp(health.qdrant) && 'qdrant',
+    health.ollama !== undefined && !isUp(health.ollama) && 'ollama',
   ].filter(Boolean);
   if (down.length) return { tone: styles.degraded, text: `Degraded: ${down.join(', ')}` };
   return { tone: styles.ok, text: 'All systems up' };

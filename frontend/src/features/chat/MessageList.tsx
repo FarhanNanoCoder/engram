@@ -7,9 +7,10 @@ import styles from './MessageList.module.css';
 interface Props {
   messages: MessageOut[];
   pendingMessage: string | null;
+  pendingModel?: string;
 }
 
-export function MessageList({ messages, pendingMessage }: Props) {
+export function MessageList({ messages, pendingMessage, pendingModel }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -24,7 +25,7 @@ export function MessageList({ messages, pendingMessage }: Props) {
       {pendingMessage && (
         <>
           <MessageBubble message={{ role: 'user', content: pendingMessage, meta: null }} />
-          <Spinner label="Engram is thinking" />
+          <Spinner label={pendingModel ? `Thinking with ${pendingModel}…` : 'Engram is thinking'} />
         </>
       )}
       <div ref={endRef} />
