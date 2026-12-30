@@ -1,0 +1,35 @@
+services:
+  backend:
+    build:
+      args:
+        INSTALL_DEV: "false"
+    volumes: !override
+      - uploads:/data/uploads
+    ports: !reset []
+    restart: unless-stopped
+
+  worker:
+    build:
+      args:
+        INSTALL_DEV: "false"
+    volumes: !override
+      - uploads:/data/uploads
+    restart: unless-stopped
+
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+
+  qdrant:
+    ports: !reset []
+    restart: unless-stopped
+
+  frontend:
+    build:
+      target: prod
+    env_file: !reset []
+    volumes: !reset []
+    environment: !reset {}
+    ports: !override
+      - "3000:80"
+    restart: unless-stopped

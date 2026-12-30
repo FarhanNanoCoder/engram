@@ -1,0 +1,54 @@
+COMPOSE := docker compose
+PROD := $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml
+
+.PHONY: help setup dev up down logs ps restart migrate seed eval test shell prod prod-down clean
+
+help:
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+
+setup: ## Create backend/.env from the example
+	@test -f backend/.env || cp backend/.env.example backend/.env
+	@echo "backend/.env ready - set OPENAI_API_KEY"
+
+dev: setup ## Build and run the full stack in the foreground
+	$(COMPOSE) up --build
+
+up: setup ## Run the full stack in the background
+	$(COMPOSE) up --build -d
+
+down: ## Stop the stack
+	$(COMPOSE) down
+
+logs: ## Tail logs
+	$(COMPOSE) logs -f
+
+ps: ## Show service status
+	$(COMPOSE) ps
+
+restart: ## Restart api and worker
+	$(COMPOSE) restart backend worker
+
+migrate: ## Apply database migrations
+	$(COMPOSE) exec backend alembic upgrade head
+
+seed: ## Index sample documents
+	$(COMPOSE) exec backend python scripts/seed.py
+
+eval: ## Run retrieval evaluation
+	$(COMPOSE) exec backend python -m tests.evaluation.run_eval
+
+test: ## Run backend unit tests and frontend checks
+	$(COMPOSE) run --rm --no-deps backend pytest tests/unit
+	$(MAKE) -C frontend typecheck lint
+
+shell: ## Open a shell in the backend container
+	$(COMPOSE) exec backend bash
+
+prod: setup ## Run the production build (frontend on :3000)
+	$(PROD) up --build -d
+
+prod-down: ## Stop the production stack
+	$(PROD) down
+
+clean: ## Stop the stack and remove volumes
+	$(COMPOSE) down -v
