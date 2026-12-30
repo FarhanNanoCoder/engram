@@ -4,6 +4,7 @@ PROD := $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml
 ENV_VALUE = $(shell sed -n 's/^$(1)=//p' backend/.env 2>/dev/null | tail -1)
 OLLAMA_CHAT_MODEL ?= $(or $(call ENV_VALUE,OLLAMA_CHAT_MODEL),qwen3:30b-a3b)
 OLLAMA_EMBED_MODEL ?= $(or $(call ENV_VALUE,EMBEDDING_MODEL),qwen3-embedding:0.6b)
+TITLE_MODEL ?= $(or $(call ENV_VALUE,TITLE_MODEL),qwen3:0.6b)
 OLLAMA_URL := http://localhost:11434/api/version
 HOST_MEMORY_GB ?= $(shell (sysctl -n hw.memsize 2>/dev/null || awk '/MemTotal/ {print $$2 * 1024}' /proc/meminfo 2>/dev/null) | awk '{printf "%.1f", $$1 / 1073741824}')
 export HOST_MEMORY_GB
@@ -20,6 +21,7 @@ setup: ## Create backend/.env from the example
 models: ## Pull the default local Ollama models
 	ollama pull $(OLLAMA_EMBED_MODEL)
 	ollama pull $(OLLAMA_CHAT_MODEL)
+	ollama pull $(TITLE_MODEL)
 
 ollama: ## Start Ollama on the host if it is not running
 	@command -v ollama >/dev/null || { echo "ollama is not installed - https://ollama.com/download"; exit 1; }

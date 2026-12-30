@@ -15,6 +15,7 @@ from app.agents.memory import as_history, load_history
 from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
 from app.agents.providers.catalog import context_window, resolve, supports_tools
 from app.agents.think import strip_think
+from app.agents.titles import schedule_title
 from app.agents.tool_markup import strip_tool_markup
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
@@ -289,8 +290,10 @@ class ChatOrchestrator:
                 error=run.info.error,
                 message_id=reply.id,
             )
+        placeholder = request.message[:TITLE_LENGTH] if request.message else ""
+        first_turn = not request.retry_message_id and usage.history_messages_total == 0
         await ConversationRepository(session).touch(
-            conversation, title=None if conversation.title else request.message[:TITLE_LENGTH]
+            conversation, title=None if conversation.title else placeholder
         )
         response = ChatResponse(
             conversation_id=conversation.id,
@@ -303,6 +306,9 @@ class ChatOrchestrator:
             stopped=stopped,
         )
         await session.commit()
+        if first_turn and not stopped:
+            title = conversation.title or placeholder
+            schedule_title(conversation.id, request.message, answer, title)
         log.info("chat_completed", extra=metadata.model_dump(exclude={"model"}))
         return response
 

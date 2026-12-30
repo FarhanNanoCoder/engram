@@ -24,6 +24,7 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
 | `EMBEDDING_PROVIDER` | `ollama` | `ollama` calls native `/api/embed`; `openai` calls `{EMBEDDING_BASE_URL}/embeddings` |
 | `EMBEDDING_BASE_URL` | `http://host.docker.internal:11434/v1` | a trailing `/v1` is dropped for the native call |
 | `EMBEDDING_NUM_CTX` | `2048` | Ollama context for the embedder; `/v1` ignores it and loads 32k (~5.7 GB vs ~1.1 GB) |
+| `TITLE_MODEL` | `qwen3:0.6b` | small local model that names a chat after its first answer (Ollama native `/api/chat`, 1k ctx, unloads after 30s); if missing or Ollama is down the truncated question stays; empty disables |
 | `OLLAMA_KEEP_ALIVE` | `2m` | idle models unload after this; `make ollama` passes it to `ollama serve` |
 | `EMBEDDING_API_KEY` | `ollama` | |
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | |

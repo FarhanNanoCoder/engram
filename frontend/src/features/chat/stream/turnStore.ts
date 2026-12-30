@@ -148,8 +148,15 @@ async function save(entry: Entry) {
 async function finish(entry: Entry) {
   await save(entry);
   const { client } = entry.deps;
-  void client.invalidateQueries({ queryKey: queryKeys.conversation(entry.turn.conversationId!) });
-  void client.invalidateQueries({ queryKey: queryKeys.conversations });
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: queryKeys.conversation(entry.turn.conversationId!) });
+    void client.invalidateQueries({ queryKey: queryKeys.conversations });
+  };
+  refresh();
+  // A first answer gets its title from a small local model a moment later.
+  if (!entry.turn.baseCount && !entry.turn.request.retry_message_id) {
+    for (const delay of [3000, 10000]) setTimeout(refresh, delay);
+  }
 }
 
 export function stopTurn(key: string) {

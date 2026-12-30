@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 64
     embedding_num_ctx: int = 2048
     ollama_keep_alive: str = "2m"
+    title_model: str = "qwen3:0.6b"
     chunk_size_tokens: int = 800
     chunk_overlap_tokens: int = 120
     retrieval_top_k: int = 5
