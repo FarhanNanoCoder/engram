@@ -2,6 +2,7 @@ import type { ContextBreakdown, MessageOut } from '../../../types/api';
 
 export const SEGMENTS: { key: keyof ContextBreakdown; label: string; color: string }[] = [
   { key: 'system', label: 'System', color: 'var(--ctx-system)' },
+  { key: 'tool_definitions', label: 'Tool definitions', color: 'var(--ctx-tool-defs)' },
   { key: 'history', label: 'History', color: 'var(--ctx-history)' },
   { key: 'user_message', label: 'User message', color: 'var(--ctx-user)' },
   { key: 'tool_calls', label: 'Tool calls', color: 'var(--ctx-tool-calls)' },

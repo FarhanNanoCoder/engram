@@ -134,6 +134,7 @@ export interface ToolExecutionInfo {
 
 export interface ContextBreakdown {
   system: number;
+  tool_definitions?: number;
   history: number;
   user_message: number;
   tool_calls: number;

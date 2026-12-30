@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage
 from app.agents import orchestrator as module
 from app.agents.agent_loop import AgentLoop
 from app.agents.tools.factory import build_registry
+from app.core.config import settings
 from app.schemas.chat import ChatRequest
 from app.schemas.search import SearchResult
 
@@ -62,6 +63,9 @@ def fake_repositories(monkeypatch) -> list:
             saved.append((role, content))
             return SimpleNamespace(id=uuid4())
 
+        async def count(self, conversation_id):
+            return 0
+
     class Executions(Conversations):
         async def add(self, conversation_id, tool_name, *args, **kwargs):
             saved.append((tool_name, kwargs["message_id"] is not None))
@@ -104,6 +108,7 @@ async def test_tool_loop_cites_and_persists(monkeypatch):
         return loop
 
     monkeypatch.setattr(module, "resolve", resolve)
+    monkeypatch.setattr(settings, "ollama_context_length", 32768)
 
     response = await module.ChatOrchestrator(loop_for).chat(
         FakeSession(),
@@ -119,3 +124,8 @@ async def test_tool_loop_cites_and_persists(monkeypatch):
     assert (response.metadata.iterations, response.metadata.prompt_tokens) == (2, 5)
     assert [s[0] for s in saved] == ["user", "assistant", "search_documentation", "run_shell"]
     assert saved[-1][1]
+
+    context = response.metadata.context
+    assert (context.context_window, context.retrieved_chunks) == (32768, 1)
+    assert context.breakdown.tool_results and context.breakdown.completion
+    assert context.used_tokens == context.breakdown.total

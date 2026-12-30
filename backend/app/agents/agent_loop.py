@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
 
+from app.agents.context_usage import largest, measure
 from app.agents.prompts import FINAL_ANSWER_PROMPT
 from app.agents.think import strip_think
 from app.agents.tools.base import ToolContext
@@ -11,7 +12,7 @@ from app.core.config import settings
 from app.core.exceptions import AppError, UpstreamError
 from app.core.logging import get_logger
 from app.core.observability import timer
-from app.schemas.chat import ToolExecutionInfo
+from app.schemas.chat import ContextBreakdown, ToolExecutionInfo
 
 log = get_logger(__name__)
 
@@ -28,6 +29,8 @@ class AgentResult:
     iterations: int = 0
     llm_ms: float = 0.0
     tool_runs: list[ToolRun] = field(default_factory=list)
+    # input of the largest LLM call
+    breakdown: ContextBreakdown | None = None
 
 
 class AgentLoop:
@@ -37,9 +40,10 @@ class AgentLoop:
 
     async def run(self, messages: list[BaseMessage], ctx: ToolContext) -> AgentResult:
         result = AgentResult()
-        model = self._llm.bind_tools(self._registry.definitions())
+        tools = self._registry.definitions()
+        model = self._llm.bind_tools(tools)
         while result.iterations < settings.agent_max_iterations:
-            reply = await self._call(model, messages, ctx, result)
+            reply = await self._call(model, messages, ctx, result, tools)
             if not reply.tool_calls and not reply.invalid_tool_calls:
                 return self._finish(result, reply)
             messages.append(reply)
@@ -60,7 +64,15 @@ class AgentLoop:
             raise UpstreamError("LLM returned an empty answer")
         return result
 
-    async def _call(self, model, messages, ctx: ToolContext, result: AgentResult) -> AIMessage:
+    async def _call(
+        self,
+        model,
+        messages,
+        ctx: ToolContext,
+        result: AgentResult,
+        tools: list[dict] | None = None,
+    ) -> AIMessage:
+        result.breakdown = largest(result.breakdown, measure(messages, tools))
         try:
             with timer() as elapsed:
                 reply = await model.ainvoke(messages)

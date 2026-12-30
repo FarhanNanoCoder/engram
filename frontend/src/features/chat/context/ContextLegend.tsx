@@ -4,7 +4,7 @@ import styles from './ContextLegend.module.css';
 
 export function ContextLegend({ usage }: { usage: ContextUsage }) {
   const { context_window: window, used_tokens: used, breakdown } = usage;
-  const rows = SEGMENTS.map(({ key, label, color }) => ({ label, color, tokens: breakdown[key] }));
+  const rows = SEGMENTS.map(({ key, label, color }) => ({ label, color, tokens: breakdown[key] ?? 0 }));
   if (window) {
     rows.push({ label: 'Free space', color: 'var(--ctx-free)', tokens: Math.max(window - used, 0) });
   }

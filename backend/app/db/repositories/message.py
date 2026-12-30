@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Message
@@ -30,3 +30,7 @@ class MessageRepository:
             .limit(limit)
         )
         return list(await self.session.scalars(query))[::-1]
+
+    async def count(self, conversation_id: UUID) -> int:
+        query = select(func.count()).where(Message.conversation_id == conversation_id)
+        return await self.session.scalar(query)

@@ -34,6 +34,31 @@ class ToolExecutionInfo(BaseModel):
     error: str | None = None
 
 
+class ContextBreakdown(BaseModel):
+    system: int = 0
+    tool_definitions: int = 0
+    history: int = 0
+    user_message: int = 0
+    tool_calls: int = 0
+    tool_results: int = 0
+    completion: int = 0
+
+    @property
+    def total(self) -> int:
+        return sum(self.model_dump().values())
+
+
+class ContextUsage(BaseModel):
+    context_window: int | None
+    used_tokens: int
+    breakdown: ContextBreakdown
+    history_messages_included: int
+    history_messages_total: int
+    memory_window: int
+    retrieved_chunks: int
+    estimated: bool = True
+
+
 class ChatMetadata(BaseModel):
     provider: str
     model: str
@@ -45,6 +70,7 @@ class ChatMetadata(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     iterations: int
+    context: ContextUsage | None = None
 
 
 class ChatResponse(BaseModel):

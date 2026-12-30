@@ -6,10 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.agent_loop import AgentLoop, AgentResult
 from app.agents.citations import strip_dangling_citations
+from app.agents.context_usage import summarize
 from app.agents.llm import create_llm
 from app.agents.memory import load_history
 from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
-from app.agents.providers.catalog import resolve
+from app.agents.providers.catalog import context_window, resolve
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
 from app.core.config import ProviderId, settings
@@ -25,7 +26,13 @@ from app.db.repositories import (
 from app.retrieval.context import location_of
 from app.retrieval.service import get_retrieval_service
 from app.retrieval.vector_store import get_vector_store
-from app.schemas.chat import ChatMetadata, ChatRequest, ChatResponse, Source
+from app.schemas.chat import (
+    ChatMetadata,
+    ChatRequest,
+    ChatResponse,
+    ContextUsage,
+    Source,
+)
 
 log = get_logger(__name__)
 TITLE_LENGTH = 60
@@ -75,15 +82,26 @@ class ChatOrchestrator:
         with timer() as total:
             provider, model = await resolve(request.provider, request.model)
             conversation = await self._conversation(session, request, user_id)
+            history = await load_history(session, conversation.id)
+            history_total = await MessageRepository(session).count(conversation.id)
             messages = [
                 SystemMessage(_system_prompt(request, provider)),
-                *await load_history(session, conversation.id),
+                *history,
                 HumanMessage(request.message),
             ]
             ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
             result = await (await self._loop_for(provider, model)).run(messages, ctx)
+        usage = summarize(
+            result.breakdown,
+            result.answer,
+            context_window=await context_window(provider, model),
+            history_included=len(history),
+            history_total=history_total,
+            memory_window=settings.memory_window_messages,
+            retrieved_chunks=len(ctx.sources),
+        )
         return await self._persist(
-            session, conversation, request.message, ctx, result, total.ms, provider, model
+            session, conversation, request.message, ctx, result, usage, total.ms, provider, model
         )
 
     async def _conversation(
@@ -104,6 +122,7 @@ class ChatOrchestrator:
         question: str,
         ctx: ToolContext,
         result: AgentResult,
+        usage: ContextUsage,
         latency_ms: float,
         provider: ProviderId,
         model: str,
@@ -122,6 +141,7 @@ class ChatOrchestrator:
             prompt_tokens=ctx.usage.prompt_tokens,
             completion_tokens=ctx.usage.completion_tokens,
             iterations=result.iterations,
+            context=usage,
         )
         messages = MessageRepository(session)
         await messages.add(conversation.id, "user", question)

@@ -30,7 +30,10 @@ def clear_openrouter_cache() -> None:
 
 def parse_ollama_models(payload: dict) -> list[ModelInfo]:
     names = sorted(m["name"] for m in payload["models"] if "embed" not in m["name"].lower())
-    return [ModelInfo(id=name, name=name, free=True) for name in names]
+    return [
+        ModelInfo(id=name, name=name, context_length=settings.ollama_context_length, free=True)
+        for name in names
+    ]
 
 
 def _is_open_weight(model_id: str) -> bool:
@@ -131,3 +134,10 @@ async def resolve(provider_id: str | None, model: str | None) -> tuple[ProviderI
     if all(m.id != model for m in models):
         raise ValidationError(f"Model {model} is not available from provider {provider.id}")
     return provider.id, model
+
+
+async def context_window(provider_id: ProviderId, model: str) -> int | None:
+    if provider_id == "ollama":
+        return settings.ollama_context_length
+    models = await list_openrouter_models()
+    return next((m.context_length for m in models if m.id == model), None)

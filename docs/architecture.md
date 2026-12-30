@@ -232,6 +232,7 @@ ContextUsage {
   used_tokens: int,                    # sum of breakdown
   breakdown: {
     system: int,                       # system prompt + scope note
+    tool_definitions: int,             # JSON schemas of tools bound to the call
     history: int,                      # prior conversation messages included via memory window
     user_message: int,
     tool_calls: int,                   # assistant tool-call requests (name + args)

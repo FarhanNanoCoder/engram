@@ -5,7 +5,7 @@ import styles from './ContextBar.module.css';
 export function ContextBar({ usage }: { usage?: ContextUsage | null }) {
   const scale = usage ? Math.max(usage.context_window ?? 0, usage.used_tokens) : 0;
   const summary = usage
-    ? SEGMENTS.map(({ key, label }) => `${label} ${formatTokens(usage.breakdown[key])}`).join(', ')
+    ? SEGMENTS.map(({ key, label }) => `${label} ${formatTokens(usage.breakdown[key] ?? 0)}`).join(', ')
     : 'empty';
 
   return (
@@ -15,7 +15,7 @@ export function ContextBar({ usage }: { usage?: ContextUsage | null }) {
         SEGMENTS.map(({ key, color }) => (
           <span
             key={key}
-            style={{ width: `${(usage.breakdown[key] / scale) * 100}%`, background: color }}
+            style={{ width: `${((usage.breakdown[key] ?? 0) / scale) * 100}%`, background: color }}
           />
         ))}
     </div>

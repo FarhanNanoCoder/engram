@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://host.docker.internal:11434"
     ollama_chat_model: str = "qwen3:30b-a3b"
     ollama_think: bool = False
+    ollama_context_length: int = 32768
     openrouter_api_key: SecretStr = SecretStr("")
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_chat_model: str = "qwen/qwen3-30b-a3b"
