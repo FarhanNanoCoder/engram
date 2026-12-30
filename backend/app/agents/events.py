@@ -4,6 +4,7 @@ from collections.abc import Callable
 from time import perf_counter
 
 from app.agents.results import AgentResult
+from app.agents.tool_markup import strip_tool_markup
 from app.core.text import strip_nul
 from app.schemas.chat import ThinkingTrace, ToolTrace, TraceItem
 
@@ -59,10 +60,10 @@ class TurnRecorder:
         """The text streamed as answer was not the answer: move it into the latest thinking."""
         if not self.answer:
             return
-        if self.answer.strip():
+        if text := strip_tool_markup(self.answer):
             blocks = [item for item in self.trace if isinstance(item, ThinkingTrace)]
             target = blocks[-1] if blocks else self._open_block()
-            target.text = f"{target.text}\n\n{self.answer}" if target.text else self.answer
+            target.text = f"{target.text}\n\n{text}" if target.text else text
         self.answer = ""
         self.emit("answer_reset", {})
 

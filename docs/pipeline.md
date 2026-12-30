@@ -378,7 +378,7 @@ See [mcp.md](mcp.md).
      tool calls asked? -- yes --> run each tool, append result ---+
             | no                   |
             v                      v
-        strip <think>  ------>  final answer   (empty answer = error 502)
+        strip <think> + tool-call text --> final answer (empty: retry once, then sources fallback)
 ```
 
 **Fit to budget** happens before every call (`agents/budget.py`). The budget is the context window minus
@@ -769,7 +769,7 @@ What differs from a search turn:
    v
  agent loop
    +- LLM call fails or times out ........... 502 "LLM request failed"            nothing saved
-   +- LLM returns an empty answer ........... 502                                 nothing saved
+   +- LLM answers with nothing / tool text .. retry once, then a sources list   saved
    |
    +- embedding or Qdrant down .............. tool failed --> model told "Error: ..."  chat goes on
    +- search finds nothing .................. "No relevant content found."            chat goes on
@@ -798,6 +798,9 @@ chat created by that turn is removed.
 - **MCP unreachable.** Whether it fails on add, refresh or during a chat, its status becomes `error` and
   later messages do not offer its tools. Refresh it to bring it back.
 - **Iteration cap.** The model is told the tool budget is used up and to say what is still unknown.
+  Before the last allowed step it gets a "last chance to use tools" note. Repeating an identical search
+  returns "already searched" instead of running again. Tool calls written as plain text
+  (`<tool_call>…`) are parsed into real calls, and never saved as an answer.
 
 ---
 

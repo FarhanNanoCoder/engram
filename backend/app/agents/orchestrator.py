@@ -15,6 +15,7 @@ from app.agents.memory import load_history
 from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
 from app.agents.providers.catalog import context_window, resolve, supports_tools
 from app.agents.think import strip_think
+from app.agents.tool_markup import strip_tool_markup
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
 from app.agents.tools.mcp_tool import load_mcp_tools
@@ -112,7 +113,8 @@ class ChatOrchestrator:
         async def save(stopped: bool = False) -> ChatResponse:
             result = turn.result
             if stopped:
-                result.answer = strip_nul(strip_think(turn.answer)) or STOPPED_ANSWER
+                partial = strip_tool_markup(strip_think(turn.answer))
+                result.answer = strip_nul(partial) or STOPPED_ANSWER
             usage = summarize(
                 result.breakdown or ContextBreakdown(),
                 result.answer,

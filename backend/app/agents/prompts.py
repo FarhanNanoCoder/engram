@@ -31,6 +31,18 @@ FINAL_ANSWER_PROMPT = (
     "and say what remains unknown."
 )
 
+LAST_TOOL_PROMPT = "This is your last chance to use tools; answer next."
+
+# retry after a forced answer that was empty or a tool call written as text
+NO_TOOLS_PROMPT = (
+    "Tools are unavailable. Do not call tools or output <tool_call>. Answer now in plain text "
+    "from the tool results above, and say what is missing."
+)
+
+DUPLICATE_SEARCH = (
+    "Already searched for this — results are above. Use them or try a different query."
+)
+
 # for models without tool support; the search has already run
 SEARCH_RESULTS_PROMPT = """{question}
 

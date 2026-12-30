@@ -1,6 +1,6 @@
 import re
 
-_CODE = re.compile(
+CODE = re.compile(
     # fenced block, closed or running to the end
     r"^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
     # indented block after a blank line
@@ -29,7 +29,7 @@ def strip_dangling_citations(answer: str, source_count: int) -> str:
 
     # code is left alone, [0] there is an index rather than a citation
     parts, end = [], 0
-    for code in _CODE.finditer(answer):
+    for code in CODE.finditer(answer):
         parts += [_MARKERS.sub(keep_run, answer[end : code.start()]), code[0]]
         end = code.end()
     parts.append(_MARKERS.sub(keep_run, answer[end:]))

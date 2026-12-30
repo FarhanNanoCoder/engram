@@ -23,6 +23,8 @@ class ToolContext:
     document_id: UUID | None = None
     usage: TokenUsage = field(default_factory=TokenUsage)
     retrieval_ms: float = 0.0
+    # searches already run this turn
+    searched: set[tuple] = field(default_factory=set)
     # every source shown to the model, in citation order
     sources: dict[UUID, SearchResult] = field(default_factory=dict)
 

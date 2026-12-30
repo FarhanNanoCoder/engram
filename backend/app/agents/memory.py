@@ -4,6 +4,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.citations import strip_dangling_citations
+from app.agents.tool_markup import strip_tool_markup
 from app.core.config import settings
 from app.db.repositories import MessageRepository
 
@@ -12,10 +13,10 @@ async def load_history(session: AsyncSession, conversation_id: UUID) -> list[Bas
     messages = await MessageRepository(session).list_for_conversation(
         conversation_id, limit=settings.memory_window_messages
     )
-    # old [n] markers number an earlier turn's sources; drop them so they cannot be reused
+    # old [n] markers belong to earlier turns; old replies may hold raw tool-call markup
     return [
         HumanMessage(m.content)
         if m.role == "user"
-        else AIMessage(strip_dangling_citations(m.content, 0))
+        else AIMessage(strip_dangling_citations(strip_tool_markup(m.content), 0) or "(no answer)")
         for m in messages
     ]

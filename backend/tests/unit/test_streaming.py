@@ -11,10 +11,12 @@ from app.agents.agent_loop import AgentLoop
 from app.agents.events import TurnRecorder
 from app.agents.llm import ReasoningChatOpenAI
 from app.agents.think import ThinkSplitter
+from app.agents.tool_markup import parse_tool_calls, strip_tool_markup
 from app.agents.tools.factory import build_registry
 from app.api.routes import chat as route
+from app.core.config import settings
 from app.schemas.chat import ChatRequest
-from tests.unit.test_orchestrator import FakeRetrieval
+from tests.unit.test_orchestrator import HIT, FakeRetrieval
 
 
 def split(chunks):
@@ -264,3 +266,76 @@ async def test_keepalive_and_headers(db, monkeypatch):
     assert response.media_type == "text/event-stream"
     assert response.headers["x-accel-buffering"] == "no"
     assert response.headers["cache-control"] == "no-cache"
+
+
+XML_CALL = (
+    "<tool_call>\n<function=search_documentation>\n<parameter=query>\ntoken\n</parameter>\n"
+    "</function>\n</tool_call>"
+)
+
+
+async def test_tool_call_written_as_text_runs_and_is_reset(db):
+    llm = StreamingLLM([text("Looking. "), text(XML_CALL)], [text("15 min [1].")])
+    events = await collect(llm)
+
+    names = [name for name, _ in events]
+    assert names.index("answer_reset") < names.index("tool_start")
+    response = events[-1][1]["response"]
+    assert response["answer"] == "15 min [1]."
+    assert response["trace"][0]["text"] == "Looking."
+    assert "<tool_call>" not in json.dumps(response)
+
+
+async def test_forced_answer_markup_is_reset_then_retried(db, monkeypatch):
+    monkeypatch.setattr(settings, "agent_max_iterations", 1)
+    llm = StreamingLLM([search_call()], [text(XML_CALL)], [text("15 min [1].")])
+    events = await collect(llm)
+
+    assert [name for name, _ in events][-4:] == ["answer", "answer_reset", "answer", "done"]
+    response = events[-1][1]["response"]
+    assert response["answer"] == "15 min [1]."
+    assert [i["type"] for i in response["trace"]] == ["tool"]
+
+
+async def test_no_answer_twice_falls_back_to_the_sources(db, monkeypatch):
+    monkeypatch.setattr(settings, "agent_max_iterations", 1)
+    llm = StreamingLLM([search_call()], [text(XML_CALL)], [thought("hm")])
+    response = (await collect(llm))[-1][1]["response"]
+
+    assert response["answer"].startswith("I couldn't finish composing an answer.")
+    assert "- `auth.md:1-3` [1]: `Tokens expire after 15 minutes.`" in response["answer"]
+    assert "<tool_call>" not in db.messages[-1].content
+
+
+async def test_repeated_search_is_not_run_again(db, monkeypatch):
+    queries = []
+
+    async def search(self, query, filters=None):
+        queries.append(query)
+        return [HIT]
+
+    monkeypatch.setattr(FakeRetrieval, "search", search)
+    again = XML_CALL.replace("\ntoken\n", "\n  TOKEN \n")
+    llm = StreamingLLM([search_call()], [text(again)], [text("done")])
+    response = (await collect(llm))[-1][1]["response"]
+
+    assert queries == ["token"]
+    assert [(e["status"]) for e in response["tool_executions"]] == ["completed", "completed"]
+    assert response["trace"][-1]["summary"] == "duplicate query"
+
+
+def test_both_markup_formats_parse_for_known_tools_only():
+    tools = build_registry(None, FakeRetrieval(), None).definitions()
+    expected = [("search_documentation", {"query": "token"})]
+    hermes = (
+        '<tool_call>{"name": "search_documentation", "arguments": {"query": "token"}}</tool_call>'
+    )
+    for markup in (XML_CALL, hermes):
+        calls = parse_tool_calls(markup, tools)
+        assert [(c["name"], c["args"]) for c in calls] == expected
+        assert strip_tool_markup(f"Sure.\n{markup}") == "Sure."
+
+    assert parse_tool_calls(XML_CALL.replace("search_documentation", "run_shell"), tools) == []
+    quoted = f"Models emit `<tool_call>` like:\n```\n{XML_CALL}\n```"
+    assert parse_tool_calls(quoted, tools) == []
+    assert strip_tool_markup(quoted) == quoted

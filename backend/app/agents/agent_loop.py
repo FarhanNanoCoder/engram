@@ -14,16 +14,24 @@ from langchain_core.messages.ai import add_ai_message_chunks
 from app.agents.budget import fit
 from app.agents.context_usage import largest, measure
 from app.agents.events import TurnRecorder
-from app.agents.prompts import FINAL_ANSWER_PROMPT, SEARCH_RESULTS_PROMPT
+from app.agents.prompts import (
+    DUPLICATE_SEARCH,
+    FINAL_ANSWER_PROMPT,
+    LAST_TOOL_PROMPT,
+    NO_TOOLS_PROMPT,
+    SEARCH_RESULTS_PROMPT,
+)
 from app.agents.results import AgentResult, ToolRun
 from app.agents.think import ThinkSplitter, strip_think
-from app.agents.tools.base import ToolContext
+from app.agents.tool_markup import parse_tool_calls, strip_tool_markup
+from app.agents.tools.base import ToolContext, ToolOutcome
 from app.agents.tools.registry import ToolRegistry
 from app.core.config import settings
 from app.core.exceptions import AppError, UpstreamError
 from app.core.logging import get_logger
 from app.core.observability import timer
 from app.core.text import strip_nul
+from app.retrieval.context import location_of
 from app.schemas.chat import ToolExecutionInfo
 
 log = get_logger(__name__)
@@ -32,11 +40,38 @@ log = get_logger(__name__)
 def _inline_results(messages: list[BaseMessage]) -> list[BaseMessage]:
     """Fold the forced search into the question: models without tools reject tool messages."""
     results = "\n\n".join(m.text for m in messages if isinstance(m, ToolMessage))
-    *rest, question = [m for m in messages if not isinstance(m, ToolMessage)]
-    return [
-        *rest,
-        HumanMessage(SEARCH_RESULTS_PROMPT.format(question=question.text, results=results)),
-    ]
+    inlined = [m for m in messages if not isinstance(m, ToolMessage)]
+    at = max(i for i, m in enumerate(inlined) if isinstance(m, HumanMessage))
+    question = inlined[at].text
+    inlined[at] = HumanMessage(SEARCH_RESULTS_PROMPT.format(question=question, results=results))
+    return inlined
+
+
+def _clean(text: str) -> str:
+    """The reply as an answer; empty when nothing but thinking or tool markup is left."""
+    text = strip_tool_markup(strip_nul(strip_think(text)))
+    return text if any(c.isalnum() for c in text) else ""
+
+
+def _search_key(name: str, args: dict, ctx: ToolContext) -> tuple | None:
+    if not name.startswith("search_") or not isinstance(query := args.get("query"), str):
+        return None
+    scoped = {**args, **ctx.scope, "query": " ".join(query.lower().split())}
+    return name, *sorted((k, str(v)) for k, v in scoped.items() if v is not None)
+
+
+def _fallback_answer(ctx: ToolContext) -> str:
+    """Used when the model will not write an answer: show what was found."""
+    ranked = sorted(enumerate(ctx.sources.values(), start=1), key=lambda s: -s[1].score)
+    if not ranked:
+        return "I couldn't finish composing an answer. Please try again or rephrase the question."
+    lines = ["I couldn't finish composing an answer. Here's what I found:", ""]
+    for index, source in ranked[:5]:
+        # inline code keeps brackets and markup in the snippet literal
+        first = next((line.strip() for line in source.content.splitlines() if line.strip()), "")
+        snippet = first.replace("`", "'")[:120]
+        lines.append(f"- `{location_of(source)}` [{index}]" + (f": `{snippet}`" if snippet else ""))
+    return "\n".join(lines)
 
 
 class AgentLoop:
@@ -64,16 +99,26 @@ class AgentLoop:
                 "id": "forced_search",
             }
             messages.append(await self._run_tool(search, ctx, turn))
-            reply = await self._call(self._llm, messages, budget, ctx, turn, inline=True)
-            return self._finish(result, reply)
+            return await self._answer(messages, budget, ctx, turn, inline=True)
         tools = self._registry.definitions()
         model = self._llm.bind_tools(tools)
         while result.iterations < settings.agent_max_iterations:
+            if result.iterations == settings.agent_max_iterations - 1:
+                messages.append(SystemMessage(LAST_TOOL_PROMPT))
             reply = await self._call(model, messages, budget, ctx, turn, tools)
             if not reply.tool_calls and not reply.invalid_tool_calls:
-                return self._finish(result, reply)
+                if calls := parse_tool_calls(strip_think(reply.text), tools):
+                    turn.answer_reset()
+                    reply = reply.model_copy(update={"tool_calls": calls})
+                elif answer := _clean(reply.text):
+                    result.answer = answer
+                    return result
+                else:
+                    turn.answer_reset()
+                    break
             # thinking is never sent back to the model
-            messages.append(reply.model_copy(update={"content": strip_think(reply.text)}))
+            content = strip_tool_markup(strip_think(reply.text))
+            messages.append(reply.model_copy(update={"content": content}))
             for call in reply.tool_calls:
                 messages.append(await self._run_tool(call, ctx, turn))
             # every tool call the model made needs a reply, including unparseable ones
@@ -83,14 +128,28 @@ class AgentLoop:
             )
 
         messages.append(SystemMessage(FINAL_ANSWER_PROMPT))
-        reply = await self._call(self._llm, messages, budget, ctx, turn)
-        return self._finish(result, reply)
+        return await self._answer(messages, budget, ctx, turn)
 
-    def _finish(self, result: AgentResult, reply: AIMessage) -> AgentResult:
-        result.answer = strip_nul(strip_think(reply.text))
-        if not result.answer:
-            raise UpstreamError("LLM returned an empty answer")
-        return result
+    async def _answer(
+        self,
+        messages: list[BaseMessage],
+        budget: int,
+        ctx: ToolContext,
+        turn: TurnRecorder,
+        inline: bool = False,
+    ) -> AgentResult:
+        """A final answer without tools: one retry, then a summary of the sources."""
+        for retry in (False, True):
+            if retry:
+                messages.append(SystemMessage(NO_TOOLS_PROMPT))
+            reply = await self._call(self._llm, messages, budget, ctx, turn, inline=inline)
+            if answer := _clean(reply.text):
+                turn.result.answer = answer
+                return turn.result
+            turn.answer_reset()
+        log.warning("llm_no_final_answer")
+        turn.result.answer = _fallback_answer(ctx)
+        return turn.result
 
     async def _call(
         self,
@@ -136,9 +195,15 @@ class AgentLoop:
         name, args = strip_nul(call["name"]), strip_nul(call["args"])
         outcome, error = None, None
         turn.tool_start(call["id"], name, args)
+        key = _search_key(name, args, ctx)
         with timer() as elapsed:
             try:
-                outcome = await self._registry.execute(name, args, ctx)
+                if key and key in ctx.searched:
+                    outcome = ToolOutcome(DUPLICATE_SEARCH, "duplicate query")
+                else:
+                    outcome = await self._registry.execute(name, args, ctx)
+                    if key and not outcome.error:
+                        ctx.searched.add(key)
                 error = outcome.error
             except asyncio.CancelledError:
                 info = ToolExecutionInfo(
