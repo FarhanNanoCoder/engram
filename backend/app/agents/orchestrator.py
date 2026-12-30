@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from functools import lru_cache
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -7,9 +8,10 @@ from app.agents.agent_loop import AgentLoop, AgentResult
 from app.agents.llm import create_llm
 from app.agents.memory import load_history
 from app.agents.prompts import SCOPE_NOTE, SYSTEM_PROMPT
+from app.agents.providers.catalog import resolve
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
-from app.core.config import settings
+from app.core.config import ProviderId
 from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
 from app.core.observability import timer
@@ -60,13 +62,14 @@ def _sources(ctx: ToolContext) -> list[Source]:
 
 
 class ChatOrchestrator:
-    def __init__(self, loop: AgentLoop) -> None:
-        self._loop = loop
+    def __init__(self, loop_for: Callable[[ProviderId, str], AgentLoop]) -> None:
+        self._loop_for = loop_for
 
     async def chat(
         self, session: AsyncSession, request: ChatRequest, user_id: str | None = None
     ) -> ChatResponse:
         with timer() as total:
+            provider, model = await resolve(request.provider, request.model)
             conversation = await self._conversation(session, request, user_id)
             messages = [
                 SystemMessage(_system_prompt(request)),
@@ -74,8 +77,10 @@ class ChatOrchestrator:
                 HumanMessage(request.message),
             ]
             ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
-            result = await self._loop.run(messages, ctx)
-        return await self._persist(session, conversation, request, ctx, result, total.ms)
+            result = await self._loop_for(provider, model).run(messages, ctx)
+        return await self._persist(
+            session, conversation, request.message, ctx, result, total.ms, provider, model
+        )
 
     async def _conversation(
         self, session: AsyncSession, request: ChatRequest, user_id: str | None
@@ -92,15 +97,18 @@ class ChatOrchestrator:
         self,
         session: AsyncSession,
         conversation: Conversation,
-        request: ChatRequest,
+        question: str,
         ctx: ToolContext,
         result: AgentResult,
         latency_ms: float,
+        provider: ProviderId,
+        model: str,
     ) -> ChatResponse:
         sources = _sources(ctx)
         executions = [run.info for run in result.tool_runs]
         metadata = ChatMetadata(
-            model=settings.llm_model,
+            provider=provider,
+            model=model,
             retrieval_count=len(sources),
             tool_calls=[e.tool for e in executions],
             latency_ms=round(latency_ms),
@@ -111,7 +119,7 @@ class ChatOrchestrator:
             iterations=result.iterations,
         )
         messages = MessageRepository(session)
-        await messages.add(conversation.id, "user", request.message)
+        await messages.add(conversation.id, "user", question)
         reply = await messages.add(
             conversation.id,
             "assistant",
@@ -134,7 +142,7 @@ class ChatOrchestrator:
                 message_id=reply.id,
             )
         await ConversationRepository(session).touch(
-            conversation, title=None if conversation.title else request.message[:TITLE_LENGTH]
+            conversation, title=None if conversation.title else question[:TITLE_LENGTH]
         )
         response = ChatResponse(
             conversation_id=conversation.id,
@@ -151,6 +159,10 @@ class ChatOrchestrator:
 
 @lru_cache
 def get_chat_orchestrator() -> ChatOrchestrator:
-    llm = create_llm()
-    registry = build_registry(llm, get_retrieval_service(), get_vector_store())
-    return ChatOrchestrator(AgentLoop(llm, registry))
+    retrieval, store = get_retrieval_service(), get_vector_store()
+
+    def loop_for(provider: ProviderId, model: str) -> AgentLoop:
+        llm = create_llm(provider, model)
+        return AgentLoop(llm, build_registry(llm, retrieval, store))
+
+    return ChatOrchestrator(loop_for)

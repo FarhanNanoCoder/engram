@@ -10,7 +10,9 @@ from qdrant_client.http.exceptions import ApiException
 
 from app.core.config import settings
 from app.core.exceptions import UpstreamError
+from app.core.logging import get_logger
 
+log = get_logger(__name__)
 INDEXED_FIELDS = ("document_id", "repository_id", "source_type", "chunk_type")
 BATCH_SIZE = 128
 
@@ -29,7 +31,7 @@ class VectorHit:
 
 
 class VectorStore(Protocol):
-    async def ensure_collection(self) -> None: ...
+    async def ensure_collection(self, strict: bool = False) -> None: ...
 
     async def upsert(self, points: list[VectorPoint]) -> None: ...
 
@@ -73,24 +75,47 @@ class QdrantVectorStore:
         )
         self._collection = settings.qdrant_collection
 
-    async def ensure_collection(self) -> None:
+    async def ensure_collection(self, strict: bool = False) -> None:
         with _upstream_errors():
-            if not await self._client.collection_exists(self._collection):
-                try:
-                    await self._client.create_collection(
-                        self._collection,
-                        vectors_config=models.VectorParams(
-                            size=settings.embedding_dimensions, distance=models.Distance.COSINE
-                        ),
-                    )
-                except ApiException:
-                    # api and worker start together; the other one may have created it
-                    if not await self._client.collection_exists(self._collection):
-                        raise
+            if await self._client.collection_exists(self._collection):
+                await self._check_dimensions(strict)
+            else:
+                await self._create_collection()
             for field in INDEXED_FIELDS:
                 await self._client.create_payload_index(
                     self._collection, field, models.PayloadSchemaType.KEYWORD
                 )
+
+    async def _create_collection(self) -> None:
+        try:
+            await self._client.create_collection(
+                self._collection,
+                vectors_config=models.VectorParams(
+                    size=settings.embedding_dimensions, distance=models.Distance.COSINE
+                ),
+            )
+        except ApiException:
+            # api and worker start together; the other one may have created it
+            if not await self._client.collection_exists(self._collection):
+                raise
+
+    async def _check_dimensions(self, strict: bool) -> None:
+        info = await self._client.get_collection(self._collection)
+        size = info.config.params.vectors.size
+        if size == settings.embedding_dimensions:
+            return
+        if not (await self._client.count(self._collection)).count:
+            await self._client.delete_collection(self._collection)
+            await self._create_collection()
+            return
+        message = (
+            f"Qdrant collection {self._collection} holds {size}-dimension vectors but "
+            f"EMBEDDING_DIMENSIONS is {settings.embedding_dimensions}; "
+            "re-create the collection and re-index"
+        )
+        log.error(message)
+        if strict:
+            raise UpstreamError(message)
 
     async def upsert(self, points: list[VectorPoint]) -> None:
         with _upstream_errors():

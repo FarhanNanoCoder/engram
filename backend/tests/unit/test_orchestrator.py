@@ -94,10 +94,24 @@ async def test_tool_loop_cites_and_persists(monkeypatch):
         AIMessage("15 minutes [1]."),
     )
     loop = AgentLoop(llm, build_registry(llm, FakeRetrieval(), None))
+    selected = []
 
-    response = await module.ChatOrchestrator(loop).chat(
-        FakeSession(), ChatRequest(message="How long do tokens live?")
+    async def resolve(provider, model):
+        return provider, model
+
+    def loop_for(provider, model):
+        selected.append((provider, model))
+        return loop
+
+    monkeypatch.setattr(module, "resolve", resolve)
+
+    response = await module.ChatOrchestrator(loop_for).chat(
+        FakeSession(),
+        ChatRequest(message="How long do tokens live?", provider="ollama", model="m"),
     )
+
+    assert selected == [("ollama", "m")]
+    assert (response.metadata.provider, response.metadata.model) == ("ollama", "m")
 
     assert response.answer == "15 minutes [1]."
     assert [s.index for s in response.sources] == [1]

@@ -1,7 +1,10 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ProviderId = Literal["ollama", "openrouter"]
 
 
 class Settings(BaseSettings):
@@ -19,14 +22,19 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = "engineering_knowledge"
-    openai_api_key: SecretStr = SecretStr("")
-    openai_base_url: str | None = None
-    llm_model: str = "gpt-4o-mini"
+    llm_provider: ProviderId = "ollama"
+    ollama_base_url: str = "http://host.docker.internal:11434"
+    ollama_chat_model: str = "qwen3:30b-a3b"
+    openrouter_api_key: SecretStr = SecretStr("")
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_chat_model: str = "qwen/qwen3-30b-a3b"
     llm_temperature: float = 0.1
-    llm_timeout_seconds: float = 60
+    llm_timeout_seconds: float = 180
     llm_max_retries: int = 2
-    embedding_model: str = "text-embedding-3-small"
-    embedding_dimensions: int = 1536
+    embedding_base_url: str = "http://host.docker.internal:11434/v1"
+    embedding_api_key: SecretStr = SecretStr("ollama")
+    embedding_model: str = "qwen3-embedding:0.6b"
+    embedding_dimensions: int = 1024
     embedding_batch_size: int = 64
     chunk_size_tokens: int = 800
     chunk_overlap_tokens: int = 120

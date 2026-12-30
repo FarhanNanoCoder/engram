@@ -124,6 +124,7 @@ class IngestionPipeline:
                 raise ValidationError("No extractable text found")
 
             await stage(JobStage.EMBEDDING)
+            await self._store.ensure_collection(strict=True)
             with timer() as embedding:
                 vectors = await self._embedder.embed_documents([c.content for c in chunks])
             log.info(

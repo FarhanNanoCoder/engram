@@ -1,7 +1,9 @@
 from fastapi import APIRouter
 from sqlalchemy import text
 
+from app.agents.providers.catalog import list_ollama_models
 from app.api.dependencies import RetrievalDep, SessionDep
+from app.core.exceptions import UpstreamError
 from app.core.logging import get_logger
 from app.schemas.health import HealthResponse
 
@@ -22,8 +24,14 @@ async def health(session: SessionDep, retrieval: RetrievalDep) -> HealthResponse
     except Exception:
         log.warning("qdrant_health_failed", exc_info=True)
         qdrant_ok = False
+    try:
+        await list_ollama_models()
+        ollama_ok = True
+    except UpstreamError:
+        ollama_ok = False
     return HealthResponse(
-        status="ok" if database_ok and qdrant_ok else "degraded",
+        status="ok" if database_ok and qdrant_ok and ollama_ok else "degraded",
         database="ok" if database_ok else "error",
         qdrant="ok" if qdrant_ok else "error",
+        ollama="ok" if ollama_ok else "error",
     )

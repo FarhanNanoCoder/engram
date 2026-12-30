@@ -4,6 +4,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
 
 from app.agents.prompts import FINAL_ANSWER_PROMPT
+from app.agents.think import strip_think
 from app.agents.tools.base import ToolContext
 from app.agents.tools.registry import ToolRegistry
 from app.core.config import settings
@@ -40,8 +41,7 @@ class AgentLoop:
         while result.iterations < settings.agent_max_iterations:
             reply = await self._call(model, messages, ctx, result)
             if not reply.tool_calls and not reply.invalid_tool_calls:
-                result.answer = reply.text
-                return result
+                return self._finish(result, reply)
             messages.append(reply)
             for call in reply.tool_calls:
                 messages.append(await self._run_tool(call, ctx, result))
@@ -52,7 +52,12 @@ class AgentLoop:
             )
 
         messages.append(SystemMessage(FINAL_ANSWER_PROMPT))
-        result.answer = (await self._call(self._llm, messages, ctx, result)).text
+        return self._finish(result, await self._call(self._llm, messages, ctx, result))
+
+    def _finish(self, result: AgentResult, reply: AIMessage) -> AgentResult:
+        result.answer = strip_think(reply.text)
+        if not result.answer:
+            raise UpstreamError("LLM returned an empty answer")
         return result
 
     async def _call(self, model, messages, ctx: ToolContext, result: AgentResult) -> AIMessage:

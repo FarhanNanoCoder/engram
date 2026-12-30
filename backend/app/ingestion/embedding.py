@@ -16,8 +16,8 @@ class Embedder(Protocol):
 class OpenAIEmbedder:
     def __init__(self) -> None:
         self._client = AsyncOpenAI(
-            api_key=settings.openai_api_key.get_secret_value() or "missing",
-            base_url=settings.openai_base_url or None,
+            api_key=settings.embedding_api_key.get_secret_value(),
+            base_url=settings.embedding_base_url,
             timeout=settings.llm_timeout_seconds,
             max_retries=settings.llm_max_retries,
         )
@@ -37,6 +37,13 @@ class OpenAIEmbedder:
                 vectors.extend(item.embedding for item in response.data)
         except OpenAIError as exc:
             raise UpstreamError(f"Embedding request failed: {type(exc).__name__}") from exc
+        if wrong := next(
+            (len(v) for v in vectors if len(v) != settings.embedding_dimensions), None
+        ):
+            raise UpstreamError(
+                f"{settings.embedding_model} returned {wrong} dimensions, "
+                f"EMBEDDING_DIMENSIONS is {settings.embedding_dimensions}"
+            )
         return vectors
 
     async def embed_query(self, text: str) -> list[float]:

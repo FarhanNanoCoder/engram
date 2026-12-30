@@ -75,3 +75,27 @@ Qwen3 may emit `<think>…</think>`; it is stripped from the final answer.
 ## Qdrant dimension changes
 
 On startup `ensure_collection` compares the collection's vector size with `EMBEDDING_DIMENSIONS`. Mismatch with zero points → collection recreated. Mismatch with points → startup error log and ingestion jobs fail with an explicit message; run `make clean` or re-create the collection and re-index.
+
+## Provider credentials from the UI
+
+API keys are entered in the frontend Settings page and stored in PostgreSQL, encrypted at rest. They are never returned by the API; only a masked preview (`sk-o…wxyz`).
+
+- Table `provider_credentials`: `provider` (PK, string), `api_key_encrypted` (text), `created_at`, `updated_at`. Migration `0002_provider_credentials`.
+- Encryption: Fernet, key derived as `urlsafe_b64encode(sha256(SECRET_KEY))`. `SECRET_KEY` is a required env var (`make setup` generates one). Rotating `SECRET_KEY` makes stored keys unreadable → treated as not configured, logged as a warning.
+- Resolution order per provider: database key → env var (`OPENROUTER_API_KEY`) → not configured.
+- Saving or deleting a key invalidates the OpenRouter model catalog cache and any cached chat model clients.
+- Single-user MVP: no auth, so anyone with UI access can set or replace a key but never read it.
+
+### Endpoints
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/settings/providers` | | `ProviderCredentialOut[]` |
+| PUT | `/settings/providers/{provider}` | `{api_key: str (8..500)}` | `ProviderCredentialOut` (key verified first, 422 if rejected) |
+| DELETE | `/settings/providers/{provider}` | | 204 |
+
+```
+ProviderCredentialOut { provider: "openrouter", configured: bool, source: "database"|"env"|null, api_key_preview: str|null, updated_at: datetime|null }
+```
+
+Only `openrouter` accepts a key (Ollama needs none) → other providers 404. Verification: `GET {OPENROUTER_BASE_URL}/key` with the key; 401/403 → 422 "OpenRouter rejected the API key"; network failure → 502.

@@ -1,7 +1,9 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
+
+from app.core.config import ProviderId
 
 
 class ChatRequest(BaseModel):
@@ -9,6 +11,8 @@ class ChatRequest(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     repository_id: UUID | None = None
     document_id: UUID | None = None
+    provider: ProviderId | None = None
+    model: str | None = Field(None, max_length=200)
 
 
 class Source(BaseModel):
@@ -31,6 +35,7 @@ class ToolExecutionInfo(BaseModel):
 
 
 class ChatMetadata(BaseModel):
+    provider: str
     model: str
     retrieval_count: int
     tool_calls: list[str]
