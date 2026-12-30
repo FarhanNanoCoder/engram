@@ -1,0 +1,57 @@
+# Streaming chat
+
+`POST /api/v1/chat/stream` runs the same agent turn as `POST /api/v1/chat`, but sends progress as it happens: thinking, tool calls, answer text. The thinking and the step timeline are saved with the assistant message, so history shows them too. Thinking is never sent back to the model.
+
+## Request
+
+Same body as `/chat` (`ChatRequest`). Response is `text/event-stream`. The browser reads it with `fetch` + `ReadableStream` (EventSource cannot POST).
+
+Each event:
+
+```
+event: <type>
+data: <json>
+
+```
+
+A comment line `: ping` is sent every 15 s while idle. Response headers include `Cache-Control: no-cache` and `X-Accel-Buffering: no`.
+
+## Events, in order
+
+| Event | Data | When |
+|---|---|---|
+| `start` | `{conversation_id, provider, model, created: bool}` | first. A new conversation is created up front so the UI can navigate at once |
+| `thinking` | `{step: int, delta: str}` | reasoning tokens. `step` increases each time a new thinking block starts (one per LLM call that reasons) |
+| `tool_start` | `{id, tool, input, step}` | the model asked for a tool; `id` = tool call id |
+| `tool_end` | `{id, tool, status: "completed"\|"failed", duration_ms, error, summary, retrieved_chunks}` | tool finished |
+| `answer` | `{delta: str}` | answer tokens of the current LLM call |
+| `answer_reset` | `{}` | the current LLM call turned out to request tools; text streamed as answer for this call moves into the latest thinking block (the UI drops it from the answer) |
+| `done` | `{response: ChatResponse}` | final, cleaned answer (citations fixed, `<think>` stripped), sources, tool executions, metadata. The UI replaces streamed text with `response.answer` |
+| `error` | `{detail: str, status: int}` | the turn failed; nothing more follows |
+
+`ChatResponse` gains `trace: TraceItem[]` and `stopped: bool`.
+
+```
+TraceItem = { type: "thinking", step: int, text: str, duration_ms: int }
+          | { type: "tool", id, tool, status, duration_ms, input, error, summary }
+```
+
+`trace` is the ordered timeline of the turn. It is persisted in the assistant message `meta.trace`; `meta.stopped` marks a stopped turn.
+
+## Thinking sources
+
+| Provider | Where reasoning arrives |
+|---|---|
+| Ollama (Qwen3 and other thinking models) | separate reasoning field in the stream if present, otherwise inline `<think>…</think>` in content (the opening tag may be implicit). Split incrementally; tags can be split across chunks |
+| OpenRouter | `reasoning` delta field for reasoning models |
+| Models that don't reason | no `thinking` events |
+
+## Stop and disconnect
+
+The client aborts the fetch (Stop button). The server notices the disconnect, cancels the LLM call or tool, and saves what it has: the user message, and an assistant message with the partial answer, trace and `meta.stopped = true`. A stopped turn with no answer text is saved as `_(stopped)_`.
+
+If the turn fails with `error` and the conversation was created by this turn and holds no messages, it is deleted.
+
+## Non-streaming `/chat`
+
+Unchanged contract. It runs the same code with a no-op event sink, so it also saves `trace`.
