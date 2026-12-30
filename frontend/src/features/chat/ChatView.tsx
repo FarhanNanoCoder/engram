@@ -11,11 +11,11 @@ import { usePanel } from '@/hooks/usePanel';
 import { ApiError } from '@/api/client';
 import type { ChatRequest } from '@/types/api';
 import { ChatComposer } from './ChatComposer';
+import { ChatSettingsPopover } from './ChatSettingsPopover';
 import { ContextSidebar } from './context/ContextSidebar';
 import { ContextToggle } from './context/ContextToggle';
 import { CodePanel } from './markdown/CodePanel';
 import { MessageList } from './MessageList';
-import { ModelPicker } from './ModelPicker';
 import { turnMessages } from './stream/turnReducer';
 
 export function ChatView({ conversationId }: { conversationId?: string }) {
@@ -49,8 +49,11 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
   return (
     <section className="flex min-h-0 min-w-0 flex-col" aria-label="Chat">
       <header className="flex items-center justify-between gap-3 h-14 shrink-0 border-b px-4">
-        <h1 className="truncate text-sm font-semibold">{conversation.data?.title ?? 'New chat'}</h1>
-        <ContextToggle open={panel.open} controls="context-panel" onToggle={panel.toggle} />
+        <h1 className="min-w-0 truncate text-sm font-semibold">{conversation.data?.title ?? 'New chat'}</h1>
+        <div className="flex max-w-[75%] shrink-0 items-center gap-2">
+          <ChatSettingsPopover models={models} repositoryId={repositoryId} onRepositoryChange={setRepositoryId} />
+          <ContextToggle open={panel.open} controls="context-panel" onToggle={panel.toggle} />
+        </div>
       </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -87,14 +90,11 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
                 Retry
               </Button>
             </ErrorBanner>
-            <ModelPicker {...models} />
             <ChatComposer
               draftKey={conversationId ?? 'new'}
               disabled={models.blocked}
               streaming={isStreaming}
               onStop={chat.stop}
-              repositoryId={repositoryId}
-              onRepositoryChange={setRepositoryId}
               onSend={(message) =>
                 send({ conversation_id: conversationId, message, repository_id: repositoryId || undefined })
               }

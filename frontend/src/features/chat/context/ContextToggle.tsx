@@ -17,7 +17,7 @@ export function ContextToggle({ open, controls, onToggle }: Props) {
       onClick={onToggle}
     >
       <PanelRight />
-      Context
+      <span className="max-sm:sr-only">Context</span>
     </Button>
   );
 }
