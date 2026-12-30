@@ -51,7 +51,7 @@ PostgreSQL holds facts (documents, jobs, chats). Qdrant holds vectors and chunk 
                            |          |           |      +--->|  Remote MCP servers      |
                            |          |           |      |    +--------------------------+
                            |          |           |      |    +--------------------------+
-                           |          |           |      +--->|  GitHub API (branches)   |
+                           |          |           |      +--->|  GitHub (git refs)       |
                            |          |           |           +--------------------------+
               +------------v--+   +---v------+    |           +--------------------------+
               |  PostgreSQL   |   |  Qdrant  |    +---------->|  Ollama on the host      |
@@ -297,7 +297,7 @@ Running a job twice gives the same result. Why it holds:
  POST /documents/github {url, branch?}
    |  url must be https://github.com/<owner>/<repo>[/tree/<branch>[/<path>]]
    v
- find the branch (api.github.com)
+ find the branch (github.com/<repo>.git/info/refs, no REST API rate limit)
    |  branch given       -> check it exists
    |  /tree/... in url   -> longest existing branch prefix; the rest is a path filter
    |  neither            -> the default branch
@@ -931,7 +931,7 @@ Backend settings live in `backend/app/core/config.py` and are read from `backend
 | | `MAX_EXTRACTED_CHARS`, `MAX_CHUNKS_PER_DOCUMENT` | `5000000`, `5000` |
 | Worker | `WORKER_POLL_INTERVAL_SECONDS` | `2.0` |
 | | `JOB_MAX_RETRIES`, `JOB_STALE_AFTER_SECONDS` | `3`, `600` |
-| GitHub | `GITHUB_TOKEN` | empty (optional, raises rate limits) |
+| GitHub | `GITHUB_TOKEN` | empty (optional; sent only with the tarball download) |
 | | `GITHUB_MAX_FILES`, `GITHUB_MAX_FILE_KB` | `500`, `200` |
 
 `OLLAMA_CONTEXT_LENGTH` is the window Engram budgets and reports for local models. `make ollama` also
