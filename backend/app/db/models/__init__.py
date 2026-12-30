@@ -2,7 +2,15 @@ from app.db.models.base import Base
 from app.db.models.conversation import Conversation, Message, ToolExecution
 from app.db.models.credential import ProviderCredential
 from app.db.models.document import Document, DocumentChunk, IngestionJob
-from app.db.models.enums import DocumentStatus, JobStage, JobStatus, SourceType
+from app.db.models.enums import (
+    DocumentStatus,
+    JobStage,
+    JobStatus,
+    McpStatus,
+    McpTransport,
+    SourceType,
+)
+from app.db.models.mcp_server import McpServer
 
 __all__ = [
     "Base",
@@ -13,6 +21,9 @@ __all__ = [
     "IngestionJob",
     "JobStage",
     "JobStatus",
+    "McpServer",
+    "McpStatus",
+    "McpTransport",
     "Message",
     "ProviderCredential",
     "SourceType",

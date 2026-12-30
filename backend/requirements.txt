@@ -16,3 +16,4 @@ tiktoken==0.14.0
 pypdf==7.4.2
 tenacity==9.2.1
 cryptography==51.0.1
+mcp==2.4.1

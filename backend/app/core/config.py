@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     retrieval_score_threshold: float = 0.3
     context_token_budget: int = 6000
     agent_max_iterations: int = 5
+    mcp_timeout_seconds: float = 30
+    mcp_max_result_chars: int = 8000
     memory_window_messages: int = 10
     upload_dir: str = "/data/uploads"
     max_upload_mb: int = 20

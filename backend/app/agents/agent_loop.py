@@ -90,6 +90,7 @@ class AgentLoop:
         with timer() as elapsed:
             try:
                 outcome = await self._registry.execute(name, args, ctx)
+                error = outcome.error
             except AppError as exc:
                 error = exc.message
             except Exception:

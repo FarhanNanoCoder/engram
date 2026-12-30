@@ -2,6 +2,7 @@ from app.db.repositories.chunk import ChunkRepository
 from app.db.repositories.conversation import ConversationRepository
 from app.db.repositories.document import DocumentRepository
 from app.db.repositories.ingestion_job import IngestionJobRepository
+from app.db.repositories.mcp_server import McpServerRepository
 from app.db.repositories.message import MessageRepository
 from app.db.repositories.provider_credential import ProviderCredentialRepository
 from app.db.repositories.tool_execution import ToolExecutionRepository
@@ -11,6 +12,7 @@ __all__ = [
     "ConversationRepository",
     "DocumentRepository",
     "IngestionJobRepository",
+    "McpServerRepository",
     "MessageRepository",
     "ProviderCredentialRepository",
     "ToolExecutionRepository",

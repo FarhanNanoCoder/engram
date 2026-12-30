@@ -1,11 +1,12 @@
-from pydantic import ValidationError as ArgsError
+from collections.abc import Sequence
 
 from app.agents.tools.base import ToolContext, ToolOutcome, ToolSpec
+from app.agents.tools.mcp_tool import McpTool
 from app.core.exceptions import ValidationError
 
 
 class ToolRegistry:
-    def __init__(self, specs: list[ToolSpec]) -> None:
+    def __init__(self, specs: Sequence[ToolSpec | McpTool]) -> None:
         self._specs = {spec.name: spec for spec in specs}
 
     def definitions(self) -> list[dict]:
@@ -15,7 +16,7 @@ class ToolRegistry:
                 "function": {
                     "name": spec.name,
                     "description": spec.description,
-                    "parameters": spec.args_model.model_json_schema(),
+                    "parameters": spec.parameters,
                 },
             }
             for spec in self._specs.values()
@@ -25,9 +26,4 @@ class ToolRegistry:
         spec = self._specs.get(name)
         if spec is None:
             raise ValidationError(f"Unknown tool: {name}")
-        try:
-            parsed = spec.args_model.model_validate(args)
-        except ArgsError as exc:
-            details = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-            raise ValidationError(f"Invalid arguments for {name}: {details}") from exc
-        return await spec.execute(parsed, ctx)
+        return await spec.invoke(args, ctx)

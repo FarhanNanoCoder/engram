@@ -23,6 +23,17 @@ class JobStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class McpTransport(StrEnum):
+    STREAMABLE_HTTP = "streamable_http"
+    SSE = "sse"
+
+
+class McpStatus(StrEnum):
+    UNKNOWN = "unknown"
+    CONNECTED = "connected"
+    ERROR = "error"
+
+
 class JobStage(StrEnum):
     VALIDATING = "validating"
     EXTRACTING = "extracting"

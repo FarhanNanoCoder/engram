@@ -13,6 +13,7 @@ from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
 from app.agents.providers.catalog import context_window, resolve
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
+from app.agents.tools.mcp_tool import load_mcp_tools
 from app.core.config import ProviderId, settings
 from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
@@ -188,6 +189,6 @@ def get_chat_orchestrator() -> ChatOrchestrator:
 
     async def loop_for(provider: ProviderId, model: str) -> AgentLoop:
         llm = await create_llm(provider, model)
-        return AgentLoop(llm, build_registry(llm, retrieval, store))
+        return AgentLoop(llm, build_registry(llm, retrieval, store, await load_mcp_tools()))
 
     return ChatOrchestrator(loop_for)

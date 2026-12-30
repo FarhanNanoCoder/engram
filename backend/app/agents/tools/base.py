@@ -3,8 +3,10 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+from pydantic import ValidationError as ArgsError
 
 from app.agents.usage import TokenUsage
+from app.core.exceptions import ValidationError
 from app.core.observability import timer
 from app.retrieval.context import ContextBuilder
 from app.retrieval.service import RetrievalService, SearchFilters
@@ -32,8 +34,9 @@ class ToolContext:
 @dataclass
 class ToolOutcome:
     content_for_llm: str
-    summary: str
+    summary: str | None
     sources: list[SearchResult] = field(default_factory=list)
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,18 @@ class ToolSpec:
     description: str
     args_model: type[ToolArgs]
     execute: Callable[[ToolArgs, ToolContext], Awaitable[ToolOutcome]]
+
+    @property
+    def parameters(self) -> dict:
+        return self.args_model.model_json_schema()
+
+    async def invoke(self, args: dict, ctx: ToolContext) -> ToolOutcome:
+        try:
+            parsed = self.args_model.model_validate(args)
+        except ArgsError as exc:
+            details = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+            raise ValidationError(f"Invalid arguments for {self.name}: {details}") from exc
+        return await self.execute(parsed, ctx)
 
 
 async def run_search(
