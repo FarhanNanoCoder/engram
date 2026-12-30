@@ -1,5 +1,6 @@
 services:
   backend:
+    image: engram-backend:prod
     build:
       args:
         INSTALL_DEV: "false"
@@ -9,6 +10,7 @@ services:
     restart: unless-stopped
 
   worker:
+    image: engram-backend:prod
     build:
       args:
         INSTALL_DEV: "false"
@@ -25,6 +27,7 @@ services:
     restart: unless-stopped
 
   frontend:
+    image: engram-frontend:prod
     build:
       target: prod
     env_file: !reset []
