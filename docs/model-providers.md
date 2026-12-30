@@ -146,14 +146,31 @@ There is exactly one OpenRouter key. `ProviderCredentialOut.api_key_preview` is 
 
 ### Local (Ollama) models from the UI
 
-The Local section works like the OpenRouter one: type an Ollama model name (e.g. `llama3.1:8b`, `qwen3:8b`) and an optional display name.
+The Local section works like the OpenRouter one: type an Ollama model name (e.g. `llama3.1:8b`) and an optional display name. Engram checks the model first and only downloads when you press **Download**.
 
-- `POST /settings/models` accepts `provider: "ollama"`. Name format `[namespace/]name[:tag]` (lowercase letters, digits, `.`, `-`, `_`), max 200.
-- Installed already (`/api/tags`) → saved as `status: "ready"`. Capabilities come from `POST {OLLAMA_BASE_URL}/api/show`: `capabilities` contains `tools` / `thinking`; context length from `model_info["<arch>.context_length"]` capped by `OLLAMA_CONTEXT_LENGTH`. Embedding-only models (no `completion` capability) → 422 "This is an embedding model".
-- Not installed → saved as `status: "pulling"` and the API starts `POST /api/pull` (stream) in the background, updating `pull_progress` (0–100) and `status` (`ready` or `error` with `pull_error`). Ollama unreachable → 422 "Ollama is not running". Unknown name → pull fails → `status: "error"`, `pull_error: "Model not found in the Ollama library"`.
-- `POST /settings/models/{id}/pull` retries a failed pull. Deleting a custom entry never deletes the model from disk.
-- Models installed outside Engram still appear in the picker automatically (as before); custom entries add a display name and capability badges, and come first under "Your models".
+**Inspect** — `GET /settings/models/ollama/inspect?name=<name>`:
 
-`custom_models` gains `status` (`ready` | `pulling` | `error`, default `ready`), `pull_progress` (int, nullable), `pull_error` (text, nullable). Migration `0005_custom_model_status`. `CustomModelOut` adds the same three fields. The UI polls `GET /settings/models` every 1 s while any entry is `pulling`.
+```
+OllamaModelInfo {
+  name, installed: bool, available: bool,          # available = exists in the Ollama library
+  size_bytes, parameters ("8.0B"), quantization ("Q4_K_M"), family,
+  context_length, capabilities: str[] | null,       # from /api/show when installed
+  fit: "good" | "tight" | "too_large" | "unknown", fit_reason: str,
+  host_memory_gb: float | null
+}
+```
 
-`GET /models` for Ollama: custom entries first (`custom: true`, `display_name`), only `ready` ones are selectable; `pulling` ones are not returned by `/models` until ready (the Settings list shows their progress).
+- Installed → details from `POST {OLLAMA_BASE_URL}/api/show` (`capabilities` such as `completion`, `tools`, `thinking`; `model_info["<arch>.context_length"]`) and size from `/api/tags`.
+- Not installed → details from the public registry without downloading: `GET https://registry.ollama.ai/v2/library/<name>/manifests/<tag>` (namespaced: `/v2/<ns>/<name>/…`; default tag `latest`) gives layer sizes (model layer = download size), and the config blob `GET …/blobs/<digest>` gives `model_type` (parameters), `file_type` (quantization), `model_family`. 404 → `available: false`.
+- **Fit for this device**: needed ≈ `size_bytes × 1.2` (weights plus runtime and context). `HOST_MEMORY_GB` (set by `make dev` from the host, since the container cannot see host RAM) is the budget: `good` if needed ≤ 60 % of it, `tight` ≤ 85 %, otherwise `too_large`; `unknown` without `HOST_MEMORY_GB`. `fit_reason` explains it in one sentence, e.g. "Needs about 5.9 GB of your 36 GB memory."
+- Embedding-only models (no `completion` capability, or family/name says embed) are flagged; adding them → 422.
+
+**Add** — `POST /settings/models` with `provider: "ollama"`, `model_id`, `display_name?`, `download?: bool`.
+- Installed → saved `status: "ready"` with capabilities.
+- Not installed and `download` false/absent → 409 "Model is not installed" (the UI shows the inspect card with a Download button).
+- Not installed and `download: true` → saved `status: "pulling"`, the API streams `POST /api/pull` in the background and updates `pull_progress` (0–100), then `ready` (capabilities filled) or `error` with `pull_error`. Unknown in the library → 422 before saving. Ollama unreachable → 422 "Ollama is not running".
+- `POST /settings/models/{id}/pull` retries a failed pull. On API start, leftover `pulling` rows become `error` "Download interrupted — retry". Deleting an entry never deletes the model from disk.
+
+Models installed outside Engram still appear in the picker automatically. Custom entries add a display name and badges and come first under "Your models"; only `ready` ones are returned by `GET /models`.
+
+`custom_models` gains `status` (`ready` | `pulling` | `error`, default `ready`), `pull_progress` (int, nullable), `pull_error` (text, nullable), `size_bytes` (bigint, nullable), `parameters` (text, nullable), `quantization` (text, nullable). Migration `0005_custom_model_status`. `CustomModelOut` adds these fields. The UI polls `GET /settings/models` every 1 s while any entry is `pulling`.
