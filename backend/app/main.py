@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
+from app.agents.providers.ollama import fail_interrupted_pulls
 from app.api.middleware import BodyLimit, OriginGuard, RequestContext
 from app.api.routes import api_router
 from app.core.config import settings
@@ -22,6 +23,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await get_vector_store().ensure_collection()
     except Exception:
         log.warning("qdrant_collection_unavailable", exc_info=True)
+    try:
+        await fail_interrupted_pulls()
+    except Exception:
+        log.warning("pull_status_reset_failed", exc_info=True)
     yield
 
 

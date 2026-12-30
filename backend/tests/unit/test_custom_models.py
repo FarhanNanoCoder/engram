@@ -31,8 +31,10 @@ CATALOG = catalog.parse_openrouter_catalog(
 )
 
 
-def row(model_id, supports_tools=True):
+def row(model_id, supports_tools=True, provider="openrouter", status="ready"):
     return SimpleNamespace(
+        provider=provider,
+        status=status,
         model_id=model_id,
         display_name="Mine",
         context_length=9,
@@ -63,6 +65,7 @@ def openrouter(monkeypatch):
     monkeypatch.setattr(catalog, "_openrouter_catalog", fetched)
     monkeypatch.setattr(custom_models, "get_provider", provider)
     monkeypatch.setattr(custom_models, "full_openrouter_catalog", full)
+    monkeypatch.setattr(custom_models, "saved_models", rows)
     return state
 
 
@@ -114,6 +117,76 @@ async def test_adding_twice_is_a_conflict(openrouter, monkeypatch):
 
     with pytest.raises(ConflictError):
         await custom_models.add_custom_model(None, "acme/closed", None)
+
+
+OMNI = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+SEARCHABLE = catalog.parse_openrouter_catalog(
+    {
+        "data": [
+            {"id": OMNI, "name": "NVIDIA: Nemotron 3 Nano Omni", "description": "x" * 300},
+            {"id": f"{OMNI}:free", "name": "NVIDIA: Nemotron 3 Nano Omni (free)"},
+            {"id": "nvidia/nemotron-ultra", "name": "NVIDIA: Nemotron Ultra"},
+            {"id": "acme/chat:free", "name": "Acme Chat", "supported_parameters": ["tools"]},
+            {"id": "acme/base:free", "name": "Acme Base"},
+        ]
+    }
+).models
+
+
+@pytest.fixture
+def searchable(openrouter, monkeypatch):
+    async def full():
+        return SEARCHABLE
+
+    monkeypatch.setattr(custom_models, "full_openrouter_catalog", full)
+    return openrouter
+
+
+async def test_search_matches_every_token_and_ranks(searchable):
+    searchable.rows = [row(OMNI)]
+
+    async def ids(query, limit=20):
+        return [m.id for m in await custom_models.search_catalog(query, limit)]
+
+    assert await ids("Nano nemotron-omni") == [f"{OMNI}:free", OMNI]
+    assert await ids(OMNI) == [OMNI, f"{OMNI}:free"]  # exact id beats free
+    assert await ids("nvidia nemotron missing") == []
+    assert await ids("", 3) == ["acme/chat:free", "acme/base:free", f"{OMNI}:free"]
+
+    paid = (await custom_models.search_catalog(OMNI, 1))[0]
+    assert paid.added and len(paid.description) == 200
+    assert not (await custom_models.search_catalog("acme", 1))[0].added
+
+
+async def test_unknown_id_suggests_close_matches(searchable):
+    with pytest.raises(ValidationError) as error:
+        await custom_models.add_custom_model(
+            None, "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16", None
+        )
+
+    assert error.value.message == (
+        f"Model not found on OpenRouter. Did you mean: {OMNI}:free, {OMNI}?"
+    )
+    assert custom_models.suggest("foo/bar", SEARCHABLE) == []
+
+
+async def test_id_is_stored_in_canonical_case(searchable, monkeypatch):
+    class Repository:
+        def __init__(self, _):
+            pass
+
+        async def add(self, **fields):
+            return fields
+
+    class Session:
+        async def commit(self):
+            pass
+
+    monkeypatch.setattr(custom_models, "CustomModelRepository", Repository)
+
+    model = await custom_models.add_custom_model(Session(), f"{OMNI}:free".upper(), None)
+
+    assert model["model_id"] == f"{OMNI}:free"
 
 
 @pytest.mark.parametrize("model_id", ["plain", "a/b/c", "a/b c", "a/" + "b" * 200])

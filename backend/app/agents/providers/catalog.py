@@ -5,9 +5,10 @@ from typing import NamedTuple, get_args
 import httpx
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.agents.providers import ollama
 from app.agents.providers.registry import Provider, get_provider, ollama_url
 from app.core.config import ProviderId, settings
-from app.core.exceptions import UpstreamError, ValidationError
+from app.core.exceptions import AppError, UpstreamError, ValidationError
 from app.core.logging import get_logger
 from app.db.models import CustomModel
 from app.db.repositories import CustomModelRepository
@@ -71,6 +72,7 @@ def _model_info(model: dict) -> ModelInfo:
         supports_tools="tools" in parameters,
         supports_reasoning="reasoning" in parameters,
         free=_is_free(model),
+        description=model.get("description"),
     )
 
 
@@ -107,15 +109,16 @@ async def custom_models() -> list[CustomModel]:
         return await CustomModelRepository(session).list()
 
 
-async def _custom_model(model_id: str) -> CustomModel | None:
-    return next((m for m in await custom_models() if m.model_id == model_id), None)
+async def _custom_model(provider_id: str, model_id: str) -> CustomModel | None:
+    key = (provider_id, model_id)
+    return next((m for m in await custom_models() if (m.provider, m.model_id) == key), None)
 
 
 async def _refresh_custom_models(models: dict[str, ModelInfo]) -> None:
     try:
         async with SessionLocal() as session:
             for row in await CustomModelRepository(session).list():
-                if info := models.get(row.model_id):
+                if row.provider == "openrouter" and (info := models.get(row.model_id)):
                     # unchanged values issue no UPDATE
                     for name in CAPABILITIES:
                         setattr(row, name, getattr(info, name))
@@ -127,15 +130,13 @@ async def _refresh_custom_models(models: dict[str, ModelInfo]) -> None:
 async def _openrouter_catalog() -> OpenRouterCatalog:
     global _openrouter_cache
     provider = await get_provider("openrouter")
-    if not provider.api_key:
-        raise UpstreamError("No OpenRouter API key configured — add one in Settings")
     if _openrouter_cache and time.monotonic() < _openrouter_cache[0]:
         return _openrouter_cache[1]
     try:
         payload = await _get_json(
             f"{provider.base_url}/models",
             OPENROUTER_TIMEOUT,
-            {"Authorization": f"Bearer {provider.api_key}"},
+            {"Authorization": f"Bearer {provider.api_key}"} if provider.api_key else None,
         )
         fetched = parse_openrouter_catalog(payload)
     except (httpx.HTTPError, ValueError, KeyError) as exc:
@@ -166,19 +167,41 @@ def merge_custom(custom: list[CustomModel], catalog: OpenRouterCatalog) -> list[
             **{name: getattr(row, name) for name in CAPABILITIES},
         )
         for row in custom
+        if row.provider == "openrouter"
     ]
     ids = {m.id for m in added}
     return added + [m for m in catalog.open_weight if m.id not in ids]
 
 
+def merge_ollama(custom: list[CustomModel], installed: list[ModelInfo]) -> list[ModelInfo]:
+    on_disk = {m.id for m in installed}
+    added = [
+        ModelInfo(
+            id=row.model_id,
+            name=row.model_id,
+            display_name=row.display_name,
+            custom=True,
+            **{name: getattr(row, name) for name in CAPABILITIES},
+        )
+        for row in custom
+        # one removed with `ollama rm` cannot be chatted with
+        if row.provider == "ollama" and row.status == "ready" and row.model_id in on_disk
+    ]
+    ids = {m.id for m in added}
+    return added + [m for m in installed if m.id not in ids]
+
+
 async def list_openrouter_models() -> list[ModelInfo]:
+    if not (await get_provider("openrouter")).api_key:
+        raise UpstreamError("No OpenRouter API key configured — add one in Settings")
     fetched = await _openrouter_catalog()
     return merge_custom(await custom_models(), fetched)
 
 
 async def list_models(provider: Provider) -> list[ModelInfo]:
     if provider.id == "ollama":
-        return await list_ollama_models()
+        installed = await list_ollama_models()
+        return merge_ollama(await custom_models(), installed)
     return await list_openrouter_models()
 
 
@@ -201,14 +224,22 @@ async def _describe(provider_id: ProviderId) -> ProviderInfo:
 
 async def catalog() -> ModelsResponse:
     providers = await asyncio.gather(*map(_describe, get_args(ProviderId)))
-    return ModelsResponse(default_provider=settings.llm_provider, providers=providers)
+    return ModelsResponse(
+        default_provider=settings.llm_provider,
+        embedding_model=settings.embedding_model,
+        providers=providers,
+    )
 
 
 async def resolve(provider_id: str | None, model: str | None) -> tuple[ProviderId, str]:
     provider = await get_provider(provider_id or settings.llm_provider)
     model = model or provider.default_model
     # a saved model works even while the catalog cannot be fetched
-    if provider.id == "openrouter" and provider.api_key and await _custom_model(model):
+    if (
+        provider.id == "openrouter"
+        and provider.api_key
+        and await _custom_model("openrouter", model)
+    ):
         return provider.id, model
     try:
         models = await list_models(provider)
@@ -220,9 +251,10 @@ async def resolve(provider_id: str | None, model: str | None) -> tuple[ProviderI
 
 
 async def context_window(provider_id: ProviderId, model: str) -> int | None:
+    custom = await _custom_model(provider_id, model)
     if provider_id == "ollama":
-        return settings.ollama_context_length
-    if custom := await _custom_model(model):
+        return (custom and custom.context_length) or settings.ollama_context_length
+    if custom:
         return custom.context_length
     try:
         models = await list_openrouter_models()
@@ -232,8 +264,12 @@ async def context_window(provider_id: ProviderId, model: str) -> int | None:
 
 
 async def supports_tools(provider_id: ProviderId, model: str) -> bool:
-    # every non-custom model offered is tool capable
-    if provider_id != "openrouter":
+    if custom := await _custom_model(provider_id, model):
+        return custom.supports_tools
+    # every other OpenRouter model offered is tool capable; Ollama ones have to be asked
+    if provider_id != "ollama":
         return True
-    custom = await _custom_model(model)
-    return custom is None or custom.supports_tools
+    try:
+        return "tools" in (await ollama.show(model)).get("capabilities", ["tools"])
+    except AppError:
+        return True

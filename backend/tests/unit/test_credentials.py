@@ -1,6 +1,6 @@
 from pydantic import SecretStr
 
-from app.agents.providers import credentials
+from app.agents.providers import credentials, management
 from app.core.config import settings
 from app.core.crypto import decrypt, encrypt
 
@@ -35,3 +35,15 @@ async def test_resolution_order(monkeypatch):
 
     monkeypatch.setattr(settings, "openrouter_api_key", SecretStr(""))
     assert await credentials.openrouter_credential() is None
+
+
+async def test_env_key_is_previewed_masked(monkeypatch):
+    async def lookup():
+        return None
+
+    monkeypatch.setattr(credentials, "_stored_credential", lookup)
+    monkeypatch.setattr(settings, "openrouter_api_key", SecretStr("sk-or-v1-abcdwxyz"))
+
+    described = await management.describe_openrouter()
+
+    assert (described.source, described.api_key_preview) == ("env", "sk-o…wxyz")
