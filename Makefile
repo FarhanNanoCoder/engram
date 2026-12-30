@@ -38,7 +38,8 @@ dev: setup ollama ## Build and start the stack in the background, then print URL
 	@echo "  make logs  follow logs   |   make stop  stop everything"
 
 stop: ## Stop all services and unload local models from memory
-	@$(COMPOSE) --progress quiet down
+	@$(PROD) --progress quiet down --remove-orphans
+	@-pkill -f "$(CURDIR)/frontend/node_modules/.bin/vite" 2>/dev/null; true
 	@-ollama stop $(OLLAMA_CHAT_MODEL) 2>/dev/null; ollama stop $(OLLAMA_EMBED_MODEL) 2>/dev/null; true
 	@echo "Engram stopped"
 
