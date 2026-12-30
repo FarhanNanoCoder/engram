@@ -132,6 +132,26 @@ export interface ToolExecutionInfo {
   error: string | null;
 }
 
+export interface ContextBreakdown {
+  system: number;
+  history: number;
+  user_message: number;
+  tool_calls: number;
+  tool_results: number;
+  completion: number;
+}
+
+export interface ContextUsage {
+  context_window: number | null;
+  used_tokens: number;
+  breakdown: ContextBreakdown;
+  history_messages_included: number;
+  history_messages_total: number;
+  memory_window: number;
+  retrieved_chunks: number;
+  estimated: boolean;
+}
+
 export interface ChatMetadata {
   model: string;
   provider?: string;
@@ -143,6 +163,7 @@ export interface ChatMetadata {
   prompt_tokens: number;
   completion_tokens: number;
   iterations: number;
+  context?: ContextUsage | null;
 }
 
 export interface ChatResponse {

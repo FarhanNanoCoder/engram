@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "test": "node --experimental-strip-types src/features/chat/citations.test.ts && node --experimental-strip-types src/features/chat/modelSelection.test.ts"
+    "test": "node --experimental-strip-types src/features/chat/citations.test.ts && node --experimental-strip-types src/features/chat/modelSelection.test.ts && node --experimental-strip-types src/features/chat/context/contextStats.test.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.109.0",

@@ -11,6 +11,13 @@
   --success: #3ecf8e;
   --warning: #f2b94b;
   --danger: #ff6b6b;
+  --ctx-system: #a78bfa;
+  --ctx-history: #6d8cff;
+  --ctx-user: #3ecf8e;
+  --ctx-tool-calls: #f2b94b;
+  --ctx-tool-results: #ff8f5a;
+  --ctx-completion: #f472b6;
+  --ctx-free: var(--surface-2);
   --radius: 8px;
   --space-1: 4px;
   --space-2: 8px;
