@@ -3,6 +3,8 @@
 .vscode/
 
 backend/.env
+backend/data/
+frontend/.env*.local
 __pycache__/
 *.pyc
 .venv/

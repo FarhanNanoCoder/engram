@@ -1,6 +1,8 @@
 services:
   backend:
     image: engram-backend:prod
+    environment:
+      APP_ENV: prod
     build:
       args:
         INSTALL_DEV: "false"
@@ -11,6 +13,8 @@ services:
 
   worker:
     image: engram-backend:prod
+    environment:
+      APP_ENV: prod
     build:
       args:
         INSTALL_DEV: "false"
@@ -30,9 +34,8 @@ services:
     image: engram-frontend:prod
     build:
       target: prod
-    env_file: !reset []
     volumes: !reset []
     environment: !reset {}
     ports: !override
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     restart: unless-stopped

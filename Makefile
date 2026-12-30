@@ -3,6 +3,7 @@ PROD := $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml
 
 OLLAMA_CHAT_MODEL ?= qwen3:30b-a3b
 OLLAMA_EMBED_MODEL ?= qwen3-embedding:0.6b
+OLLAMA_URL := http://localhost:11434/api/version
 
 .PHONY: help setup models ollama dev stop logs ps restart migrate seed eval test shell prod prod-down clean
 
@@ -18,11 +19,17 @@ models: ## Pull the default local Ollama models
 	ollama pull $(OLLAMA_CHAT_MODEL)
 
 ollama: ## Start Ollama on the host if it is not running
-	@pgrep -x ollama >/dev/null || (nohup ollama serve >/tmp/ollama.log 2>&1 &) && echo "ollama running"
+	@command -v ollama >/dev/null || { echo "ollama is not installed - https://ollama.com/download"; exit 1; }
+	@curl -sf -m 2 $(OLLAMA_URL) >/dev/null || { \
+		ctx=$$(sed -n 's/^OLLAMA_CONTEXT_LENGTH=\([0-9]*\).*/\1/p' backend/.env 2>/dev/null); \
+		OLLAMA_CONTEXT_LENGTH=$${ctx:-32768} nohup ollama serve >/tmp/ollama.log 2>&1 & }
+	@for i in 1 2 3 4 5 6 7 8 9 10; do \
+		curl -sf -m 1 $(OLLAMA_URL) >/dev/null && { echo "ollama running"; exit 0; }; sleep 1; \
+	done; echo "ollama is not reachable on :11434 - see /tmp/ollama.log"; exit 1
 
 dev: setup ollama ## Build and start the stack in the background, then print URLs
 	@echo "Starting Engram..."
-	@$(COMPOSE) --progress quiet up --build -d --wait || { echo "Startup failed - run 'make logs'"; exit 1; }
+	@$(COMPOSE) --progress quiet up --build -d --wait --renew-anon-volumes || { echo "Startup failed - run 'make logs'"; exit 1; }
 	@echo ""
 	@echo "  Frontend   http://localhost:5173"
 	@echo "  API docs   http://localhost:8000/docs"
@@ -41,7 +48,7 @@ logs: ## Tail logs
 ps: ## Show service status
 	$(COMPOSE) ps
 
-restart: ## Restart api and worker
+restart: ## Restart api and worker (worker has no hot reload)
 	$(COMPOSE) restart backend worker
 
 migrate: ## Apply database migrations
@@ -53,9 +60,9 @@ seed: ## Index sample documents
 eval: ## Run retrieval evaluation
 	$(COMPOSE) exec backend python -m tests.evaluation.run_eval
 
-test: ## Run backend unit tests and frontend checks
-	$(COMPOSE) run --rm --no-deps backend pytest tests/unit
-	$(MAKE) -C frontend typecheck lint test
+test: setup ## Run backend unit tests and frontend checks (in docker)
+	$(COMPOSE) run --rm --build --no-deps backend pytest tests/unit
+	$(COMPOSE) run --rm --build --no-deps frontend sh -c "npm run typecheck && npm run lint && npm test"
 
 shell: ## Open a shell in the backend container
 	$(COMPOSE) exec backend bash
