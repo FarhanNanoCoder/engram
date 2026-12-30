@@ -16,6 +16,7 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
 | `LLM_PROVIDER` | `ollama` | default chat provider: `ollama` \| `openrouter` |
 | `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama root (native API at `/api`, OpenAI-compatible at `/v1`) |
 | `OLLAMA_CHAT_MODEL` | `qwen3:30b-a3b` | default local chat model |
+| `OLLAMA_THINK` | `false` | append Qwen3 `/no_think` for hybrid builds (no effect on thinking-only builds) |
 | `OPENROUTER_API_KEY` | empty | OpenRouter disabled when empty |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | |
 | `OPENROUTER_CHAT_MODEL` | `qwen/qwen3-30b-a3b` | default OpenRouter chat model |
@@ -49,7 +50,7 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
       "id": "openrouter",
       "label": "OpenRouter",
       "available": false,
-      "error": "OPENROUTER_API_KEY is not set",
+      "error": "No OpenRouter API key configured — add one in Settings",
       "default_model": "qwen/qwen3-30b-a3b",
       "models": []
     }

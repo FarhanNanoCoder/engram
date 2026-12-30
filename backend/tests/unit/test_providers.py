@@ -1,7 +1,7 @@
 import pytest
 from pydantic import SecretStr
 
-from app.agents.providers import catalog
+from app.agents.providers import catalog, credentials
 from app.agents.think import strip_think
 from app.core.config import settings
 from app.core.exceptions import UpstreamError, ValidationError
@@ -55,7 +55,11 @@ def local_models(monkeypatch):
     async def fake():
         return catalog.parse_ollama_models({"models": [{"name": "qwen3:30b-a3b"}]})
 
+    async def nothing_stored():
+        return None
+
     monkeypatch.setattr(catalog, "list_ollama_models", fake)
+    monkeypatch.setattr(credentials, "_stored_credential", nothing_stored)
     monkeypatch.setattr(settings, "llm_provider", "ollama")
     monkeypatch.setattr(settings, "ollama_chat_model", "qwen3:30b-a3b")
     monkeypatch.setattr(settings, "openrouter_api_key", SecretStr(""))
@@ -70,7 +74,7 @@ async def test_resolve_defaults(local_models):
     [
         ("nope", None, "Unknown provider"),
         ("ollama", "missing", "not available"),
-        ("openrouter", None, "OPENROUTER_API_KEY is not set"),
+        ("openrouter", None, "No OpenRouter API key configured"),
     ],
 )
 async def test_resolve_rejects(local_models, provider, model, message):

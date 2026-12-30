@@ -1,17 +1,18 @@
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import lru_cache
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.agent_loop import AgentLoop, AgentResult
+from app.agents.citations import strip_dangling_citations
 from app.agents.llm import create_llm
 from app.agents.memory import load_history
-from app.agents.prompts import SCOPE_NOTE, SYSTEM_PROMPT
+from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
 from app.agents.providers.catalog import resolve
 from app.agents.tools.base import ToolContext
 from app.agents.tools.factory import build_registry
-from app.core.config import ProviderId
+from app.core.config import ProviderId, settings
 from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
 from app.core.observability import timer
@@ -31,7 +32,8 @@ TITLE_LENGTH = 60
 SNIPPET_LENGTH = 300
 
 
-def _system_prompt(request: ChatRequest) -> str:
+def _system_prompt(request: ChatRequest, provider: ProviderId) -> str:
+    parts = [SYSTEM_PROMPT]
     scope = [
         f"{label} {value}"
         for label, value in (
@@ -40,9 +42,11 @@ def _system_prompt(request: ChatRequest) -> str:
         )
         if value
     ]
-    if not scope:
-        return SYSTEM_PROMPT
-    return f"{SYSTEM_PROMPT}\n{SCOPE_NOTE.format(scope=' and '.join(scope))}"
+    if scope:
+        parts.append(SCOPE_NOTE.format(scope=" and ".join(scope)))
+    if provider == "ollama" and not settings.ollama_think:
+        parts.append(NO_THINK_SWITCH)
+    return "\n".join(parts)
 
 
 def _sources(ctx: ToolContext) -> list[Source]:
@@ -62,7 +66,7 @@ def _sources(ctx: ToolContext) -> list[Source]:
 
 
 class ChatOrchestrator:
-    def __init__(self, loop_for: Callable[[ProviderId, str], AgentLoop]) -> None:
+    def __init__(self, loop_for: Callable[[ProviderId, str], Awaitable[AgentLoop]]) -> None:
         self._loop_for = loop_for
 
     async def chat(
@@ -72,12 +76,12 @@ class ChatOrchestrator:
             provider, model = await resolve(request.provider, request.model)
             conversation = await self._conversation(session, request, user_id)
             messages = [
-                SystemMessage(_system_prompt(request)),
+                SystemMessage(_system_prompt(request, provider)),
                 *await load_history(session, conversation.id),
                 HumanMessage(request.message),
             ]
             ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
-            result = await self._loop_for(provider, model).run(messages, ctx)
+            result = await (await self._loop_for(provider, model)).run(messages, ctx)
         return await self._persist(
             session, conversation, request.message, ctx, result, total.ms, provider, model
         )
@@ -105,6 +109,7 @@ class ChatOrchestrator:
         model: str,
     ) -> ChatResponse:
         sources = _sources(ctx)
+        answer = strip_dangling_citations(result.answer, len(sources))
         executions = [run.info for run in result.tool_runs]
         metadata = ChatMetadata(
             provider=provider,
@@ -123,7 +128,7 @@ class ChatOrchestrator:
         reply = await messages.add(
             conversation.id,
             "assistant",
-            result.answer,
+            answer,
             meta={
                 "sources": [s.model_dump(mode="json") for s in sources],
                 "tool_executions": [e.model_dump(mode="json") for e in executions],
@@ -147,7 +152,7 @@ class ChatOrchestrator:
         response = ChatResponse(
             conversation_id=conversation.id,
             message_id=reply.id,
-            answer=result.answer,
+            answer=answer,
             sources=sources,
             tool_executions=executions,
             metadata=metadata,
@@ -161,8 +166,8 @@ class ChatOrchestrator:
 def get_chat_orchestrator() -> ChatOrchestrator:
     retrieval, store = get_retrieval_service(), get_vector_store()
 
-    def loop_for(provider: ProviderId, model: str) -> AgentLoop:
-        llm = create_llm(provider, model)
+    async def loop_for(provider: ProviderId, model: str) -> AgentLoop:
+        llm = await create_llm(provider, model)
         return AgentLoop(llm, build_registry(llm, retrieval, store))
 
     return ChatOrchestrator(loop_for)

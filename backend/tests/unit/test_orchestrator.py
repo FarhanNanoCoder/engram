@@ -99,7 +99,7 @@ async def test_tool_loop_cites_and_persists(monkeypatch):
     async def resolve(provider, model):
         return provider, model
 
-    def loop_for(provider, model):
+    async def loop_for(provider, model):
         selected.append((provider, model))
         return loop
 

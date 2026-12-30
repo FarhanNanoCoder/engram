@@ -2,15 +2,15 @@ from functools import lru_cache
 
 from langchain_openai import ChatOpenAI
 
-from app.agents.providers.registry import get_provider
+from app.agents.providers.registry import Provider, get_provider
 from app.core.config import ProviderId, settings
 
 OPENROUTER_HEADERS = {"HTTP-Referer": "http://localhost", "X-Title": "Engram"}
 
 
+# the provider carries the API key, so a changed key builds a new client
 @lru_cache(maxsize=32)
-def create_llm(provider_id: ProviderId, model: str) -> ChatOpenAI:
-    provider = get_provider(provider_id)
+def _client(provider: Provider, model: str) -> ChatOpenAI:
     return ChatOpenAI(
         model=model,
         temperature=settings.llm_temperature,
@@ -20,3 +20,11 @@ def create_llm(provider_id: ProviderId, model: str) -> ChatOpenAI:
         api_key=provider.api_key,
         default_headers=OPENROUTER_HEADERS if provider.id == "openrouter" else None,
     )
+
+
+async def create_llm(provider_id: ProviderId, model: str) -> ChatOpenAI:
+    return _client(await get_provider(provider_id), model)
+
+
+def clear_llm_cache() -> None:
+    _client.cache_clear()

@@ -19,12 +19,14 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     database_url: str
+    secret_key: SecretStr
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = "engineering_knowledge"
     llm_provider: ProviderId = "ollama"
     ollama_base_url: str = "http://host.docker.internal:11434"
     ollama_chat_model: str = "qwen3:30b-a3b"
+    ollama_think: bool = False
     openrouter_api_key: SecretStr = SecretStr("")
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_chat_model: str = "qwen/qwen3-30b-a3b"

@@ -23,6 +23,11 @@ OPEN_FAMILIES = ("google/gemma", "microsoft/phi", "openai/gpt-oss")
 _openrouter_cache: tuple[float, list[ModelInfo]] | None = None
 
 
+def clear_openrouter_cache() -> None:
+    global _openrouter_cache
+    _openrouter_cache = None
+
+
 def parse_ollama_models(payload: dict) -> list[ModelInfo]:
     names = sorted(m["name"] for m in payload["models"] if "embed" not in m["name"].lower())
     return [ModelInfo(id=name, name=name, free=True) for name in names]
@@ -70,9 +75,9 @@ async def list_ollama_models() -> list[ModelInfo]:
 
 async def list_openrouter_models() -> list[ModelInfo]:
     global _openrouter_cache
-    provider = get_provider("openrouter")
+    provider = await get_provider("openrouter")
     if not provider.api_key:
-        raise UpstreamError("OPENROUTER_API_KEY is not set")
+        raise UpstreamError("No OpenRouter API key configured — add one in Settings")
     if _openrouter_cache and time.monotonic() < _openrouter_cache[0]:
         return _openrouter_cache[1]
     try:
@@ -95,7 +100,7 @@ async def list_models(provider: Provider) -> list[ModelInfo]:
 
 
 async def _describe(provider_id: ProviderId) -> ProviderInfo:
-    provider = get_provider(provider_id)
+    provider = await get_provider(provider_id)
     models, error = [], None
     try:
         models = await list_models(provider)
@@ -117,7 +122,7 @@ async def catalog() -> ModelsResponse:
 
 
 async def resolve(provider_id: str | None, model: str | None) -> tuple[ProviderId, str]:
-    provider = get_provider(provider_id or settings.llm_provider)
+    provider = await get_provider(provider_id or settings.llm_provider)
     model = model or provider.default_model
     try:
         models = await list_models(provider)
