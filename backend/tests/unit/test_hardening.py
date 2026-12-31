@@ -106,7 +106,7 @@ def test_url_logging_is_silenced():
 )
 async def test_headers_never_follow_a_server_to_another_origin(monkeypatch, url, kept):
     server = SimpleNamespace(
-        name="n", url="https://a.test/mcp", transport="sse", headers_encrypted="sealed"
+        id=uuid4(), name="n", url="https://a.test/mcp", transport="sse", headers_encrypted="sealed"
     )
 
     async def nothing(*_):
@@ -114,6 +114,7 @@ async def test_headers_never_follow_a_server_to_another_origin(monkeypatch, url,
 
     for name in ("_get", "_commit", "_sync", "_describe"):
         monkeypatch.setattr(service, name, nothing)
+    monkeypatch.setattr(service.oauth, "forget", nothing)
     await service.update_server(None, uuid4(), McpServerUpdate(url=url))
     assert server.headers_encrypted == ("sealed" if kept else None)
 

@@ -1,4 +1,4 @@
-import { MoreVertical, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { LogOut, MoreVertical, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -13,9 +13,10 @@ interface Props {
   onRefresh: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onDisconnect?: () => void;
 }
 
-export function McpServerMenu({ name, disabled, onRefresh, onEdit, onDelete }: Props) {
+export function McpServerMenu({ name, disabled, onRefresh, onEdit, onDelete, onDisconnect }: Props) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -32,6 +33,12 @@ export function McpServerMenu({ name, disabled, onRefresh, onEdit, onDelete }: P
           <Pencil />
           Edit
         </DropdownMenuItem>
+        {onDisconnect && (
+          <DropdownMenuItem onSelect={onDisconnect}>
+            <LogOut />
+            Disconnect
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem variant="destructive" onSelect={onDelete}>
           <Trash2 />
           Delete

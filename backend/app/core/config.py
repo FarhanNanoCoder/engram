@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     context_default_tokens: int = 32768
     completion_reserve_tokens: int = 2048
     agent_max_iterations: int = 5
+    # where the browser reaches this API; OAuth servers redirect back to it
+    public_api_url: str = "http://localhost:8000"
     mcp_timeout_seconds: float = 30
     mcp_max_result_chars: int = 8000
     memory_window_messages: int = 10

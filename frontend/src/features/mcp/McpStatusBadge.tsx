@@ -6,6 +6,7 @@ import type { McpStatus } from '@/types/api';
 const STATUSES = {
   connected: { label: 'Connected', tone: 'bg-success/15 text-success', dot: 'bg-success' },
   error: { label: 'Error', tone: 'bg-destructive/15 text-destructive', dot: 'bg-destructive' },
+  needs_auth: { label: 'Needs sign-in', tone: 'bg-info/15 text-info', dot: 'bg-info' },
   unknown: { label: 'Unknown', tone: 'bg-muted text-muted-foreground', dot: 'bg-muted-foreground' },
   connecting: { label: 'Connecting…', tone: 'bg-info/15 text-info', dot: 'bg-info animate-pulse' },
 };

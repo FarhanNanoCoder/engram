@@ -15,3 +15,7 @@ export const updateMcpServer = ({ id, ...body }: McpServerUpdate & { id: string 
 export const deleteMcpServer = (id: string) => request<void>(`/mcp/servers/${id}`, { method: 'DELETE' });
 
 export const refreshMcpServer = (id: string) => postJson<McpServerOut>(`/mcp/servers/${id}/refresh`);
+
+export const startMcpOAuth = (id: string) => postJson<{ authorization_url: string }>(`/mcp/servers/${id}/oauth/start`);
+
+export const disconnectMcpOAuth = (id: string) => postJson<McpServerOut>(`/mcp/servers/${id}/oauth/disconnect`);

@@ -1,11 +1,14 @@
-import { KeyRound } from 'lucide-react';
+import { KeyRound, LogIn } from 'lucide-react';
 import { useState } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useDeleteMcpServer } from '@/hooks/useDeleteMcpServer';
+import { useDisconnectMcpServer } from '@/hooks/useDisconnectMcpServer';
+import { useMcpSignIn } from '@/hooks/useMcpSignIn';
 import { useRefreshMcpServer } from '@/hooks/useRefreshMcpServer';
 import { useUpdateMcpServer } from '@/hooks/useUpdateMcpServer';
 import { formatDate, formatRelative } from '@/lib/format';
@@ -20,9 +23,11 @@ export function McpServerCard({ server }: { server: McpServerOut }) {
   const update = useUpdateMcpServer();
   const refresh = useRefreshMcpServer();
   const remove = useDeleteMcpServer();
+  const disconnect = useDisconnectMcpServer();
+  const signIn = useMcpSignIn(server);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const pending = update.isPending || refresh.isPending || remove.isPending;
+  const pending = update.isPending || refresh.isPending || remove.isPending || disconnect.isPending;
 
   return (
     <Card className="gap-2 p-3 text-sm">
@@ -40,6 +45,9 @@ export function McpServerCard({ server }: { server: McpServerOut }) {
           onRefresh={() => refresh.mutate(id)}
           onEdit={() => setEditing(true)}
           onDelete={() => setConfirming(true)}
+          onDisconnect={
+            server.auth_type === 'oauth' && status !== 'needs_auth' ? () => disconnect.mutate(id) : undefined
+          }
         />
       </div>
       <Tooltip>
@@ -62,10 +70,26 @@ export function McpServerCard({ server }: { server: McpServerOut }) {
           </Badge>
         ))}
       </div>
-      {status === 'error' && last_error && (
+      {(status === 'error' || status === 'needs_auth') && !signIn.url && last_error && (
         <p className="bg-destructive/10 text-destructive max-h-24 overflow-y-auto rounded-md p-2 text-xs wrap-anywhere">
           {last_error}
         </p>
+      )}
+      {status === 'needs_auth' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={pending || signIn.starting} onClick={signIn.connect}>
+            <LogIn />
+            {signIn.starting ? 'Connecting…' : 'Connect'}
+          </Button>
+          {signIn.url && (
+            <span className="text-muted-foreground text-xs" role="status">
+              Waiting for sign-in.{' '}
+              <a href={signIn.url} target="_blank" rel="noreferrer" className="text-link underline underline-offset-4">
+                Open the page
+              </a>
+            </span>
+          )}
+        </div>
       )}
       {last_checked_at && (
         <time

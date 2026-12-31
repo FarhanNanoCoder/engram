@@ -1,16 +1,23 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
+from mcp.client.oauth import OAuthError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.core.exceptions import ConflictError, NotFoundError, UpstreamError
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    UpstreamError,
+    ValidationError,
+)
 from app.core.logging import get_logger
 from app.db.models import McpServer, McpStatus
 from app.db.repositories import McpServerRepository
 from app.db.session import SessionLocal
-from app.mcp.client import McpTarget, list_tools, same_origin
+from app.mcp import oauth
+from app.mcp.client import McpAuthRequiredError, McpTarget, list_tools, same_origin
 from app.mcp.headers import seal, unseal
 from app.mcp.naming import exposed_names
 from app.schemas.mcp import McpServerCreate, McpServerOut, McpServerUpdate, McpToolOut
@@ -19,8 +26,20 @@ log = get_logger(__name__)
 DUPLICATE = "A server with this name already exists"
 
 
+def _has_authorization(headers: dict[str, str] | list[str]) -> bool:
+    return any(name.lower() == "authorization" for name in headers)
+
+
 def target_of(server: McpServer) -> McpTarget:
-    return McpTarget(server.url, server.transport, unseal(server.headers_encrypted))
+    headers = unseal(server.headers_encrypted)
+    auth = None
+    # an Authorization header the user entered wins over OAuth
+    if not _has_authorization(headers):
+        try:
+            auth = oauth.auth_for(server.id, server.url)
+        except OAuthError:
+            log.warning("mcp_oauth_unsupported_url", extra={"server": server.name})
+    return McpTarget(server.url, server.transport, headers, auth)
 
 
 def flag_unreadable(server: McpServer) -> bool:
@@ -35,14 +54,16 @@ def flag_unreadable(server: McpServer) -> bool:
     return False
 
 
-async def record_call(server_id: UUID, error: str | None) -> None:
+async def record_call(
+    server_id: UUID, error: str | None, failed: McpStatus = McpStatus.ERROR
+) -> None:
     """Keep the stored status in step with a tool call, outside the chat transaction."""
     try:
         async with SessionLocal() as session:
             server = await McpServerRepository(session).get(server_id)
             if server is None or (error is None and server.status != McpStatus.ERROR):
                 return
-            server.status = McpStatus.ERROR if error else McpStatus.CONNECTED
+            server.status = failed if error else McpStatus.CONNECTED
             server.last_error, server.last_checked_at = error, datetime.now(UTC)
             await session.commit()
     except Exception:
@@ -56,8 +77,18 @@ def _header_names(server: McpServer) -> list[str]:
         return []
 
 
-def _out(server: McpServer, names: dict[tuple[UUID, str], str]) -> McpServerOut:
+def _out(
+    server: McpServer, names: dict[tuple[UUID, str], str], signed_in: set[UUID]
+) -> McpServerOut:
+    headers = _header_names(server)
+    if _has_authorization(headers):
+        auth_type = "header"
+    elif server.id in signed_in or server.status == McpStatus.NEEDS_AUTH:
+        auth_type = "oauth"
+    else:
+        auth_type = "header" if headers else "none"
     return McpServerOut(
+        auth_type=auth_type,
         id=server.id,
         name=server.name,
         url=server.url,
@@ -66,7 +97,7 @@ def _out(server: McpServer, names: dict[tuple[UUID, str], str]) -> McpServerOut:
         status=server.status,
         last_error=server.last_error,
         last_checked_at=server.last_checked_at,
-        header_names=_header_names(server),
+        header_names=headers,
         tools=[
             McpToolOut(
                 **tool,
@@ -81,7 +112,8 @@ def _out(server: McpServer, names: dict[tuple[UUID, str], str]) -> McpServerOut:
 
 
 async def _describe(session: AsyncSession, server: McpServer) -> McpServerOut:
-    return _out(server, exposed_names(await McpServerRepository(session).list()))
+    names = exposed_names(await McpServerRepository(session).list())
+    return _out(server, names, await oauth.connected_ids())
 
 
 async def _get(session: AsyncSession, server_id: UUID) -> McpServer:
@@ -111,6 +143,9 @@ async def _sync(session: AsyncSession, server: McpServer) -> None:
     try:
         server.tools = await list_tools(target_of(server))
         server.status, server.last_error = McpStatus.CONNECTED, None
+    except McpAuthRequiredError:
+        server.tools = []
+        server.status, server.last_error = McpStatus.NEEDS_AUTH, None
     except UpstreamError as exc:
         server.tools = []
         server.status, server.last_error = McpStatus.ERROR, exc.message
@@ -125,7 +160,8 @@ async def list_servers(session: AsyncSession) -> list[McpServerOut]:
         flag_unreadable(server)
     await session.commit()
     names = exposed_names(servers)
-    return [_out(server, names) for server in servers]
+    signed_in = await oauth.connected_ids()
+    return [_out(server, names, signed_in) for server in servers]
 
 
 async def create_server(session: AsyncSession, body: McpServerCreate) -> McpServerOut:
@@ -149,6 +185,8 @@ async def update_server(
     if changes.get("name", server.name) != server.name:
         await _ensure_free(session, changes["name"])
     headers = changes.pop("headers", None)
+    moved = changes.get("url", server.url) != server.url
+    old_url = server.url
     reconnect = headers is not None or any(
         changes.get(key, getattr(server, key)) != getattr(server, key)
         for key in ("url", "transport")
@@ -161,6 +199,8 @@ async def update_server(
     for key, value in changes.items():
         setattr(server, key, value)
     await _commit(session)
+    if moved:
+        await oauth.forget(server.id, old_url)
     if reconnect:
         await _sync(session, server)
     return await _describe(session, server)
@@ -175,3 +215,47 @@ async def refresh_server(session: AsyncSession, server_id: UUID) -> McpServerOut
 async def delete_server(session: AsyncSession, server_id: UUID) -> None:
     await McpServerRepository(session).delete(await _get(session, server_id))
     await session.commit()
+
+
+async def start_oauth(session: AsyncSession, server_id: UUID) -> str:
+    server = await _get(session, server_id)
+    await session.commit()
+    target = target_of(server)
+    if target.auth is None:
+        raise ValidationError("Remove the Authorization header to sign in with OAuth")
+    try:
+        # the 401 names the resource metadata and scopes to use
+        await list_tools(target)
+    except McpAuthRequiredError as exc:
+        challenge = exc.challenge
+    else:
+        await _sync(session, server)
+        raise ValidationError("This server is not asking for sign-in")
+    try:
+        url = await oauth.start(server.id, server.url, challenge)
+    except OAuthError as exc:
+        message = oauth.describe(exc, server.name)
+        await record_call(server.id, message, McpStatus.NEEDS_AUTH)
+        raise UpstreamError(message) from exc
+    return url
+
+
+async def finish_oauth(session: AsyncSession, issuer_hash: str, query: str) -> McpServerOut:
+    try:
+        server_id = await oauth.finish(issuer_hash, query)
+    except OAuthError as exc:
+        message = oauth.describe(exc, "The server")
+        if exc.context and exc.context.account:
+            await record_call(UUID(exc.context.account), message, McpStatus.NEEDS_AUTH)
+        raise UpstreamError(message) from exc
+    return await refresh_server(session, server_id)
+
+
+async def disconnect_oauth(session: AsyncSession, server_id: UUID) -> McpServerOut:
+    server = await _get(session, server_id)
+    await session.commit()
+    await oauth.forget(server.id, server.url, revoke=True)
+    server.tools, server.status, server.last_error = [], McpStatus.NEEDS_AUTH, None
+    server.last_checked_at = datetime.now(UTC)
+    await _commit(session)
+    return await _describe(session, server)

@@ -312,7 +312,7 @@ export interface ProviderCredentialOut {
 }
 
 export type McpTransport = 'streamable_http' | 'sse';
-export type McpStatus = 'unknown' | 'connected' | 'error';
+export type McpStatus = 'unknown' | 'connected' | 'error' | 'needs_auth';
 
 export interface McpToolOut {
   name: string;
@@ -331,6 +331,7 @@ export interface McpServerOut {
   status: McpStatus;
   last_error: string | null;
   last_checked_at: string | null;
+  auth_type: 'none' | 'header' | 'oauth';
   header_names: string[];
   tools: McpToolOut[];
   created_at: string;

@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 import httpx2
 from mcp import Client, MCPError
+from mcp.client.oauth import AuthorizationRequiredError, OAuthError
+from mcp.client.oauth import Challenge as OAuthChallenge
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp_types import CONNECTION_CLOSED, CallToolResult
@@ -23,6 +25,7 @@ class McpTarget:
     url: str
     transport: str
     headers: dict[str, str] = field(default_factory=dict, repr=False)
+    auth: httpx2.Auth | None = field(default=None, repr=False)
 
 
 def same_origin(first: str, second: str) -> bool:
@@ -33,6 +36,14 @@ def same_origin(first: str, second: str) -> bool:
 
 class McpConnectionError(UpstreamError):
     """The server could not be reached, as opposed to one tool call going wrong."""
+
+
+class McpAuthRequiredError(McpConnectionError):
+    """The server answered 401 and there is no usable token."""
+
+    def __init__(self, challenge: OAuthChallenge | None = None):
+        super().__init__("Sign-in required")
+        self.challenge = challenge
 
 
 def _root(exc: BaseException) -> BaseException:
@@ -54,6 +65,8 @@ def _lost_connection(exc: BaseException) -> bool:
 def _describe(exc: BaseException) -> str:
     # never str() a transport error: it can carry the URL and its query string
     exc = _root(exc)
+    if isinstance(exc, OAuthError):
+        return strip_nul(str(exc)[:MAX_ERROR_CHARS])
     if isinstance(exc, TimeoutError | httpx2.TimeoutException):
         return f"Timed out after {settings.mcp_timeout_seconds:g}s"
     if isinstance(exc, httpx2.HTTPStatusError):
@@ -68,15 +81,27 @@ def _describe(exc: BaseException) -> str:
 @asynccontextmanager
 async def _connect(target: McpTarget) -> AsyncIterator[Client]:
     timeout = settings.mcp_timeout_seconds
-    async with httpx2.AsyncClient(headers=target.headers, timeout=timeout) as http:
+    async with httpx2.AsyncClient(
+        headers=target.headers, auth=target.auth, timeout=timeout
+    ) as http:
         if target.transport == McpTransport.SSE:
             transport = sse_client(
-                target.url, headers=target.headers, timeout=timeout, sse_read_timeout=timeout
+                target.url,
+                headers=target.headers,
+                timeout=timeout,
+                sse_read_timeout=timeout,
+                auth=target.auth,
             )
         else:
             transport = streamable_http_client(target.url, http_client=http)
         async with Client(transport, cache=None, validate_tool_results=False) as client:
             yield client
+
+
+def _failure(exc: BaseException, kind: type[UpstreamError]) -> UpstreamError:
+    if isinstance(root := _root(exc), AuthorizationRequiredError):
+        return McpAuthRequiredError(root.challenge)
+    return kind(_describe(exc))
 
 
 async def list_tools(target: McpTarget) -> list[dict]:
@@ -94,7 +119,7 @@ async def list_tools(target: McpTarget) -> list[dict]:
                 if not (cursor := page.next_cursor):
                     break
     except Exception as exc:
-        raise UpstreamError(_describe(exc)) from exc
+        raise _failure(exc, UpstreamError) from exc
     return strip_nul(list(tools.values()))
 
 
@@ -106,5 +131,5 @@ async def call_tool(target: McpTarget, name: str, arguments: dict) -> CallToolRe
             result = await client.call_tool(name, arguments)
     except Exception as exc:
         lost = not connected or _lost_connection(exc)
-        raise (McpConnectionError if lost else UpstreamError)(_describe(exc)) from exc
+        raise _failure(exc, McpConnectionError if lost else UpstreamError) from exc
     return result

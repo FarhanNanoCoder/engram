@@ -32,6 +32,7 @@ class McpStatus(StrEnum):
     UNKNOWN = "unknown"
     CONNECTED = "connected"
     ERROR = "error"
+    NEEDS_AUTH = "needs_auth"
 
 
 class JobStage(StrEnum):

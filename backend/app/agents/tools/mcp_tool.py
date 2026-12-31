@@ -8,7 +8,12 @@ from app.core.exceptions import UpstreamError
 from app.db.models import McpServer, McpStatus
 from app.db.repositories import McpServerRepository
 from app.db.session import SessionLocal
-from app.mcp.client import McpConnectionError, McpTarget, call_tool
+from app.mcp.client import (
+    McpAuthRequiredError,
+    McpConnectionError,
+    McpTarget,
+    call_tool,
+)
 from app.mcp.naming import exposed_names
 from app.mcp.results import result_text, wrap_output
 from app.mcp.service import flag_unreadable, record_call, target_of
@@ -35,6 +40,9 @@ class McpTool:
     async def invoke(self, args: dict, ctx: ToolContext) -> ToolOutcome:
         try:
             result = await call_tool(self.target, self.tool_name, args)
+        except McpAuthRequiredError as exc:
+            await record_call(self.server_id, exc.message, McpStatus.NEEDS_AUTH)
+            return self._failed(exc.message)
         except McpConnectionError as exc:
             await record_call(self.server_id, exc.message)
             return self._failed(exc.message)

@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, Field, HttpUrl, StringConstraints, TypeAdapter
@@ -66,7 +66,12 @@ class McpServerOut(BaseModel):
     status: McpStatus
     last_error: str | None
     last_checked_at: datetime | None
+    auth_type: Literal["none", "header", "oauth"]
     header_names: list[str]
     tools: list[McpToolOut]
     created_at: datetime
     updated_at: datetime
+
+
+class McpOAuthStart(BaseModel):
+    authorization_url: str

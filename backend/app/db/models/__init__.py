@@ -12,6 +12,7 @@ from app.db.models.enums import (
     SourceType,
 )
 from app.db.models.mcp_server import McpServer
+from app.db.models.oauth_entry import McpOAuthEntry
 
 __all__ = [
     "Base",
@@ -23,6 +24,7 @@ __all__ = [
     "IngestionJob",
     "JobStage",
     "JobStatus",
+    "McpOAuthEntry",
     "McpServer",
     "McpStatus",
     "McpTransport",
