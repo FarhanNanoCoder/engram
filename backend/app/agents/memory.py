@@ -1,6 +1,7 @@
 """What a turn remembers: thread memory, recalled older messages and a verbatim tail."""
 
 import asyncio
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
@@ -23,6 +24,8 @@ MIN_TAIL = 2
 MEMORY_SHARE = 0.2
 RECALLED_CHARS = 1500
 RECALL_TIMEOUT = 10.0
+# how the code check writes a fact: "<role>: <verbatim snippet>"
+CODE_CHECK = re.compile(r"^(user|assistant): ")
 
 
 @dataclass
@@ -70,25 +73,40 @@ def covered(rows: Sequence[Message], covers_until: UUID | None) -> int:
     return next((i + 1 for i, m in enumerate(rows) if m.id == covers_until), 0)
 
 
-def render_memory(memory: ConversationMemory, max_tokens: int) -> str:
-    """Compact text block; when it outgrows its share the oldest facts are left out."""
+def fact_rank(fact: dict, roles: dict[str, str]) -> int:
+    """What to keep longest: 2 user-stated or code-checked, 1 unknown source, 0 the assistant's."""
+    if CODE_CHECK.match(fact["text"]):
+        return 2
+    return {"user": 2, "assistant": 0}.get(roles.get(fact["source_message_id"]), 1)
+
+
+def render_memory(
+    memory: ConversationMemory, max_tokens: int, roles: dict[str, str] | None = None
+) -> str:
+    """Compact text block; facts past its share go: assistant's first, then longest, then oldest."""
     head = [f"Summary: {memory.summary}"] if memory.summary else []
     rest = [
         f"{title}:\n" + "\n".join(f"- {item}" for item in items)
         for title, items in (("Decisions", memory.decisions), ("Open", memory.open_items))
         if items
     ]
-    budget = max_tokens - count_tokens("\n".join(head + rest))
-    facts: list[str] = []
-    for fact in reversed(memory.facts):
-        line = f"- {fact['text']}"
-        budget -= count_tokens(line)
-        if budget < 0:
-            facts.append("- (older facts omitted; use search_conversation)")
+    lines = [f"- {fact['text']}" for fact in memory.facts]
+    sizes = [count_tokens(line) for line in lines]
+    over = sum(sizes) - (max_tokens - count_tokens("\n".join(head + rest)))
+    dropped = set()
+    for i in sorted(
+        range(len(lines)),
+        key=lambda i: (fact_rank(memory.facts[i], roles or {}), -len(lines[i]), i),
+    ):
+        if over <= 0:
             break
-        facts.append(line)
+        dropped.add(i)
+        over -= sizes[i]
+    facts = [line for i, line in enumerate(lines) if i not in dropped]
+    if dropped:
+        facts.insert(0, "- (some facts omitted; use search_conversation)")
     if facts:
-        head.append("Facts:\n" + "\n".join(reversed(facts)))
+        head.append("Facts:\n" + "\n".join(facts))
     if not head and not rest:
         return ""
     return "\n".join(["Thread memory (earlier turns of this chat):", *head, *rest])
@@ -139,7 +157,8 @@ async def build_history(
         start = min(start, max(done, start - settings.memory_window_messages))
     tail = rows[start:]
     history = History(included=len(tail), total=len(rows))
-    if memory and (block := render_memory(memory, int(MEMORY_SHARE * input_tokens))):
+    roles = {str(m.id): m.role for m in rows}
+    if memory and (block := render_memory(memory, int(MEMORY_SHARE * input_tokens), roles)):
         history.messages.append(SystemMessage(block, additional_kwargs={"section": "memory"}))
         history.memory_version = memory.version
     if start:

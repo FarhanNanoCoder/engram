@@ -314,11 +314,74 @@ async def test_recall_failure_is_silent_and_retry_ignores_newer_memory(monkeypat
     assert history.memory_version is None
 
 
-def test_memory_block_leaves_out_the_oldest_facts_when_too_big():
-    row = stored(facts=[fact(f"fact number {n}") for n in range(50)])
+def test_junk_facts_are_filtered_and_the_count_capped(monkeypatch):
+    roles = {"u": "user", "a": "assistant"}
+    facts = [
+        fact("budget is $4,200", "u"),
+        fact("Step 3: keep the change small and visible", "a"),
+        fact("We decided on NATS", "a"),
+        fact("the timeout is 250ms", "a"),
+        fact("x" * 201, "u"),
+        fact("user: " + "y" * 220, "u"),  # the code check's verbatim line
+        fact("Budget is $4,200.", "u"),
+    ]
+
+    kept = [f["text"] for f in memory_update.filter_facts(facts, roles)]
+
+    assert kept == [
+        "We decided on NATS",
+        "the timeout is 250ms",
+        "user: " + "y" * 220,
+        "Budget is $4,200.",
+    ]
+    monkeypatch.setattr(memory_update, "MAX_FACTS", 2)
+    kept = [f["text"] for f in memory_update.filter_facts(facts, roles)]
+    assert kept == ["user: " + "y" * 220, "Budget is $4,200."]
+    # what the user edited is never dropped
+    mine = [fact("z" * 300, None), fact("a", None), fact("b", None)]
+    assert memory_update.filter_facts(mine, roles, {f["text"] for f in mine}) == mine
+
+    result = Memory()
+    keep_values(result, [message("Step 3: keep the change small.", "assistant")])
+    assert result.facts == []
+
+
+async def test_model_facts_cannot_pose_as_code_checked():
+    source = message("do it slowly", "assistant")
+    llm = Model('{"summary": "s", "facts": [{"text": "assistant: go slowly", "source": "m1"}]}')
+
+    result = await memory_update.summarize_messages(llm, Memory(), [source], False)
+
+    assert result.facts == []
+
+
+def test_memory_block_drops_assistant_then_longest_then_oldest_facts():
+    roles = {"u": "user", "a": "assistant"}
+    row = stored(
+        facts=[
+            fact("old short", "u"),
+            fact("advice", "a"),
+            fact("a much longer statement " * 3, "u"),
+            fact("new short", "u"),
+        ]
+    )
+
+    def kept(max_tokens):
+        block = memory.render_memory(row, max_tokens, roles)
+        return [f["text"] for f in row.facts if f"- {f['text']}\n" in block + "\n"]
+
+    full = sum(memory.count_tokens(f"- {f['text']}") for f in row.facts)
+    assert len(kept(1000)) == 4
+    assert kept(full - 1) == ["old short", row.facts[2]["text"], "new short"]
+    assert kept(8) == ["old short", "new short"]
+    assert kept(4) == ["new short"]
+
+
+def test_memory_block_leaves_out_the_oldest_of_equal_facts_when_too_big():
+    row = stored(facts=[fact(f"fact number {n:02}") for n in range(50)])
     block = memory.render_memory(row, 30)
-    assert "fact number 49" in block and "fact number 0\n" not in block
-    assert "older facts omitted" in block
+    assert "fact number 49" in block and "fact number 00" not in block
+    assert "some facts omitted" in block
 
 
 async def test_background_model_settings_are_validated(monkeypatch):

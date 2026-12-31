@@ -20,7 +20,9 @@ that point to the file and lines it used. It runs on your own machine, with loca
 - **Ask questions.** A tool-calling agent searches, reads, and answers with `[n]` citations you can open.
 - **Watch it think.** Reasoning, tool steps and the answer stream in live. You can stop at any time.
 - **Keep long chats.** Older turns are summarized into a thread memory you can read and edit, and relevant
-  old messages are recalled word for word from Postgres.
+  old messages are recalled word for word from Postgres. In `make eval-memory`, 12 of 12 early details
+  stay reachable on a 60-message chat (the old last-10 window: 0), at about 3000 history tokens instead of
+  1150.
 - **Pick your model.** Local Ollama by default, or OpenRouter, including models you add yourself.
 - **Add more tools.** Connect remote MCP servers, with OAuth sign-in or headers, and the agent can use their tools too.
 - **See the context window.** A panel shows how much was history, tool results, answer and free space.

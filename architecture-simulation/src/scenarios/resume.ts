@@ -78,7 +78,7 @@ SELECT * FROM conversation_memory WHERE conversation_id = '${C}';           -- v
       phase: 'Prepare',
       title: 'Tail by token budget, plus what is pending',
       active: ['api'],
-      explain: 'Budget = max(8192 - 2048, 8192 / 2) = 6144. The tail gets 30%, 1843 tokens: m19 to m24 (1803). m17 and m18 left the tail, but the update that should fold them never finished (the API was restarted), so they stay verbatim. Nothing is skipped. Old [n] markers are removed.',
+      explain: 'Budget = max(8192 - 2048, 8192 / 2) = 6144. The tail gets 30%, 1843 tokens: m19 to m24 (1803). m17 and m18 left the tail, but the update that should fold them never finished (the API was restarted), so they stay verbatim (at most the newest 40 pending messages do). Nothing is skipped. Old [n] markers are removed.',
       payload: [{ title: 'Split', body: { in_memory: 'm1 … m16', pending_verbatim: 'm17, m18 (655 tokens)', tail: 'm19 … m24 (1803 tokens)' } }],
       chat: [{ k: 'history', messages: history(0) }],
     },
@@ -109,7 +109,7 @@ SELECT * FROM conversation_memory WHERE conversation_id = '${C}';           -- v
       title: 'Prompt: memory, recalled, history, question',
       active: ['api', 'browser'],
       packet: { from: 'api', to: 'browser', label: 'event: start' },
-      explain: 'Stable parts come first: system and tools, then memory (capped at 20% of the budget, 1228), recalled messages, pending messages, the tail and the question. Together 3980 of 6144 tokens.',
+      explain: 'Stable parts come first: system and tools, then memory (capped at 20% of the budget, 1228; over that, facts from the assistant go first, then the longest, then the oldest), recalled messages, pending messages, the tail and the question. Together 3980 of 6144 tokens.',
       payload: [
         { title: 'messages', body: [{ role: 'system', content: `${SYSTEM_PROMPT}\n/no_think` }, { role: 'system', content: MEMORY_BLOCK }, { role: 'system', content: RECALLED_BLOCK }, { role: 'user', content: RECENT[0][2] }, '... m18 to m24 ...', { role: 'user', content: Q }] },
         { title: 'SSE', body: sse('start', { conversation_id: C, provider: 'ollama', model: MODEL, created: false, retry_message_id: null }) },

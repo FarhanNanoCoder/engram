@@ -152,6 +152,8 @@ async def evaluate(budget: int, answer: str | None) -> dict:
             "background_failures": failures.count,
             "in_memory_alone": [v for v in values if v in stored],
             "planted": len(values),
+            "facts": len(memory.facts) if memory else 0,
+            "facts_chars": sum(len(f["text"]) for f in memory.facts) if memory else 0,
             "probes": probes,
         }
     finally:
@@ -184,7 +186,8 @@ def report(result: dict, answer: bool) -> None:
     print(f"{'TOTAL (tokens: average per turn)':<52}{cells}")
     print(
         f"memory v{result['memory_version']} holds {len(result['in_memory_alone'])}/"
-        f"{result['planted']} values; background failures: {result['background_failures']}"
+        f"{result['planted']} values in {result['facts']} facts ({result['facts_chars']} chars); "
+        f"background failures: {result['background_failures']}"
     )
 
 

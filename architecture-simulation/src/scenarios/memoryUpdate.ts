@@ -6,7 +6,10 @@ const text = (id: string) => RECENT.find((m) => m[0] === id)![2];
 const NEW_FACT = { text: `user: ${text('m17')}`, source_message_id: 'm17…' };
 const REPLY = {
   summary: 'Release and rollback of Meridian, including what happens to database migrations.',
-  facts: FACTS_V3.map((f, i) => ({ text: f.text, source: `m${i + 1}` })),
+  facts: [
+    ...FACTS_V3.map((f, i) => ({ text: f.text, source: `m${i + 1}` })),
+    { text: 'Keep migrations backward compatible and test them first', source: 'm4' },
+  ],
   decisions: [...MEMORY_V3.decisions, 'Keep database migrations backward compatible'],
   open: [],
 };
@@ -15,7 +18,7 @@ export const memoryUpdate: Scenario = {
   id: 'memory-update',
   group: 'Chat',
   title: 'Thread memory update (after the answer)',
-  blurb: 'Messages leave the tail: index, summarize, check values, save version 4',
+  blurb: 'Messages leave the tail: index, summarize, filter facts, check values, save version 4',
   tab: 'Database',
   seed: [
     { op: 'insert', table: 'conversations', id: C, values: { id: C, title: 'Release and Auth Questions' } },
@@ -77,7 +80,7 @@ export const memoryUpdate: Scenario = {
       title: 'Ask the memory model to merge',
       active: ['api', 'llm'],
       packet: { from: 'api', to: 'llm', label: 'previous memory + m17, m18' },
-      explain: 'A small model, chosen in Settings (local by default). Only the new messages are sent, with the previous memory. Refs like [m3] stand in for long ids. A backlog is split into batches of about 4000 tokens.',
+      explain: 'A small model, chosen in Settings (local by default). Only the new messages are sent, with the previous memory. Refs like [m3] stand in for long ids. A backlog is split into batches of about 4000 tokens. num_ctx is at least 8192 (about 2.4 GB loaded) and grows up to 32768 (5.2 GB) for large inputs.',
       payload: [
         {
           title: 'POST /api/chat (Ollama native)',
@@ -88,18 +91,26 @@ export const memoryUpdate: Scenario = {
     {
       id: 'reply',
       phase: 'Summarize',
-      title: 'The reply drops a value',
+      title: 'The reply drops a value and adds advice',
       active: ['llm', 'api'],
       packet: { from: 'llm', to: 'api', label: 'JSON memory' },
-      explain: 'Small models lose details. This one mentions migrations but forgot that they take up to 90 s.',
+      explain: 'Small models lose details and copy advice. This one forgot that migrations take up to 90 s, and turned a tip from the answer (m4) into a fact.',
       payload: [{ title: 'Model reply', body: REPLY }],
+    },
+    {
+      id: 'filter',
+      phase: 'Check',
+      title: 'Fact filter drops the advice',
+      active: ['api'],
+      explain: 'Plain code drops facts over 200 characters, and facts from an assistant message that hold no value or decision word. Near-identical facts are merged and at most 60 are kept, yours first. Facts you edited always stay.',
+      payload: [{ title: 'Dropped', body: { ...REPLY.facts.at(-1), why: 'from an assistant message, no value, no decision word' } }],
     },
     {
       id: 'check',
       phase: 'Check',
       title: 'Code check appends what is missing',
       active: ['api'],
-      explain: 'Plain code takes numbers, ids, paths, URLs, quoted strings and code spans from the fresh messages. "90" is nowhere in the new memory, so its line is appended as a fact, word for word.',
+      explain: 'Plain code takes numbers, ids, paths, URLs, quoted strings and code spans from the fresh messages, and from your messages also names and entities (my name is, CamelCase, snake_case). "90" is nowhere in the new memory, so its line is appended as a fact, word for word.',
       payload: [{ title: 'Appended fact', body: NEW_FACT }],
     },
     {
@@ -108,7 +119,7 @@ export const memoryUpdate: Scenario = {
       title: 'conversation_memory: version 3 to 4',
       active: ['api', 'postgres'],
       packet: { from: 'api', to: 'postgres', label: 'lock chat, update row' },
-      explain: 'The chat row is locked and the result is merged into the memory as it is now, so an edit you made meanwhile is kept. There is one row per chat. The next version, 5, will be rebuilt from the original messages.',
+      explain: 'The chat row is locked and the result is merged into the memory as it is now, so an edit you made meanwhile is kept (a save of yours over an older version gets a 409; Reload keeps your draft). There is one row per chat. The next version, 5, will be rebuilt from the original messages.',
       db: [
         {
           op: 'update',
@@ -123,7 +134,7 @@ export const memoryUpdate: Scenario = {
       phase: 'Next turn',
       title: 'The next question sends less',
       active: ['api'],
-      explain: 'The next turn sends memory version 4, then only the tail. m17 and m18 come back word for word if a question matches them. If this task had failed before saving, they would still be sent verbatim.',
+      explain: 'The next turn sends memory version 4, then only the tail. m17 and m18 come back word for word if a question matches them. Had the model failed, covers_until would stay at m16: m17 and m18 would still be sent verbatim (at most 40 pending messages) and the next turn would retry.',
     },
   ],
 };

@@ -65,11 +65,13 @@ models bill for it. It needs no RAM, and a larger model writes better memory.
 
 **RAM.** Both local calls use Ollama's native `/api/chat` with a small context and `keep_alive: 30s`, so
 the models unload soon after the job. Titles use `num_ctx` 1024. Memory uses at least `MEMORY_NUM_CTX`
-(8192) and grows in steps of 4096, up to 32768, when the stored memory gets large. While it runs, the
-memory model sits in memory next to the chat model; on a tight machine, choose OpenRouter for it.
+(8192) and grows in steps of 4096, up to 32768, when the input gets large. With `qwen3:1.7b` that is
+about 2.4 GB of memory at 8192 against 5.2 GB at 32768. While it runs, the memory model sits in memory
+next to the chat model; on a tight machine, choose OpenRouter for it.
 
 If a model is missing or unreachable, chat is not affected: the title stays as your truncated question,
-and the memory keeps its old content.
+and the memory keeps its old content (plus any values the code check finds); the older messages stay
+pending and the next turn retries.
 
 ## API
 

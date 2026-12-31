@@ -322,11 +322,13 @@ and older ones as a short memory plus a few quotes.
   `MEMORY_WINDOW_MESSAGES` (40), and always at least the last exchange. With a 32768 window the tail gets
   about 9200 tokens.
 - **Pending.** Messages that left the tail but are not in the memory yet (the background update is still
-  running, or failed) stay verbatim too. Nothing is missing in between. A long chat with no memory yet
-  therefore sends everything, and the token budget trims the oldest.
+  running, or failed) stay verbatim too, at most the newest `MEMORY_WINDOW_MESSAGES` (40) of them. Past
+  that cap they can only come back through recall. A long chat with no memory yet sends the tail plus
+  those 40, and the token budget trims the oldest.
 - **Thread memory.** One block with the summary, decisions, open items and facts. It gets at most 20% of
-  the input budget; when it is bigger, the oldest facts are left out and the block says so. Only facts are
-  trimmed: the summary, decisions and open items always go in.
+  the input budget; when it is bigger, facts are left out and the block says so. Facts from the assistant
+  go first, then the longest, then the oldest; what you stated and what the code check copied go last.
+  Only facts are trimmed: the summary, decisions and open items always go in.
 - **Recall.** If there are messages older than what is sent verbatim, the question is embedded and the
   best `RECALL_TOP_K` (4) of them (score at least 0.4) are quoted, up to 1500 characters each, oldest
   first. If recall fails or takes over 10 s, the turn goes on without it.
@@ -760,13 +762,19 @@ A fact is `{text, source_message_id}`. Deleting a chat removes all three.
  memory model:  previous memory + new messages --> JSON {summary, facts, decisions, open}
         |       batches of about 4000 tokens, one call each
         v
+ fact filter:  drop long facts and the assistant's advice
+        |
+        v
  lock the chat, merge into the row as it is NOW
         |
         v
  code check:  values in the fresh messages that the memory lost are appended, verbatim
         |
         v
- conversation_memory: version + 1, covers_until = last fresh message
+ dedupe and cap the facts
+        |
+        v
+ conversation_memory: version + 1, covers_until = last fresh message (only if the model succeeded)
 ```
 
 - **Incremental.** Normally only the new messages are folded into the previous memory. Every
@@ -777,11 +785,29 @@ A fact is `{text, source_message_id}`. Deleting a chat removes all three.
 - **Names are kept.** The prompt tells the model to record people, roles, teams, project, service and
   product names, and preferences.
 
+### The fact filter
+
+Small models copy advice out of the answers into `facts`, and a prompt line did not stop it. So code
+enforces it on what the model returns:
+
+- a fact over 200 characters is dropped;
+- a fact whose source is an assistant message is dropped unless it holds a value (a number other than a
+  bare 1 or 2 digit one, an ID, path, URL, ...) or a decision word (decided, agreed, confirmed, chose,
+  picked, going with, settled on);
+- near-identical facts (same text ignoring case, spacing, quotes and punctuation) are merged;
+- at most 60 facts are kept: yours and the code check's first, the assistant's last.
+
+The code check's own `user: ...` / `assistant: ...` lines are exempt from the length and assistant rules.
+Facts you edited are never dropped.
+
 ### The code check
 
 Small models drop details. So after the model, plain code pulls exact values out of the fresh messages:
-code spans, quoted strings, URLs, emails, file paths and anything with a digit. A value missing from the
-memory is appended as a fact, with the line it came from:
+code spans, quoted strings, URLs, emails, file paths and anything with a digit (in answers, bare 1 and 2
+digit numbers are ignored: they are step numbers). In your messages only, it also takes names and
+entities (`USER_PATTERNS`): "my name is ...", "I'm X from Y", "our service is called ...", CamelCase,
+camelCase and snake_case words. A value missing from the memory is appended as a fact, with the line it
+came from:
 
 ```
  message   user: "Deploy window is 02:00 UTC, ticket OPS-4471."
@@ -810,7 +836,8 @@ is not searchable).
 with a source link back to their message.
 
 - A save carries the `version` you were editing. If an update landed meanwhile, the answer is 409 and
-  nothing is overwritten.
+  nothing is overwritten. **Reload** fetches the latest memory and shows it next to your draft, which is
+  kept; saving again replaces the latest with your draft.
 - After an edit the memory is `edited_by_user`: your text stays as written, new facts, decisions and open
   items are only added, and there are no more rebuilds. That also means the summary no longer updates.
 
@@ -818,7 +845,8 @@ with a source link back to their message.
 
 | Failure | Result |
 |---|---|
-| memory model missing, down, or bad JSON | old memory kept, the code check still appends values, version goes up. A later rebuild reads the originals again |
+| memory model missing, down, or bad JSON | old memory kept, the code check still appends values (version goes up only if it added some). `covers_until` does not move, so those messages stay pending and verbatim, and the next turn retries |
+| memory model turned off (empty `model`) | only the code check and the index; `covers_until` moves on |
 | indexing fails | logged; the memory is still written. A rebuild indexes again |
 | the whole update fails (or the API restarts mid-way) | row unchanged, so those messages stay verbatim; the next turn's update retries |
 | recall fails or times out | the turn goes on without recalled messages |
@@ -832,6 +860,13 @@ Each indexed message is one point (long ones up to 8). With 1024 dimensions, Qdr
 vector on disk (about 4 KB), an int8 copy (about 1 KB) used for searching, and a few hundred bytes of
 ids. That is about 1.5 KB of data that search reads and about 5.5 KB of disk per message. The text is
 stored once, in Postgres.
+
+### Measured
+
+`make eval-memory` plants 12 values early in a 60-message chat (input budget 8000) and asks for them at
+the end. With the old last-10 window 0 of 12 were in the prompt; with thread memory 12 of 12 were. The
+history part of the prompt was about 3000 tokens against about 1150. At this size thread memory buys
+recall, not savings: it only gets cheaper than sending everything once a chat is much longer.
 
 ---
 

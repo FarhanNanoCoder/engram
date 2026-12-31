@@ -532,7 +532,9 @@ what is sent. Saved chats stay whole.
 
 What goes into the history before trimming is decided by `agents/memory.py`: a verbatim tail sized by
 `HISTORY_TAIL_RATIO`, messages not yet folded into memory, the thread memory block and recalled older
-messages. The full picture is in [pipeline.md](pipeline.md#thread-memory).
+messages. Messages not yet folded are capped at the newest `MEMORY_WINDOW_MESSAGES` (40). A memory block
+over its 20% share loses the assistant's facts first, then the longest, then the oldest. The full picture
+is in [pipeline.md](pipeline.md#thread-memory).
 
 Things worth knowing:
 
@@ -553,7 +555,10 @@ Things worth knowing:
 - **Background tasks** run in the API process after the save: the title (first answer) and the
   [thread memory](pipeline.md#thread-memory) update (every turn, `agents/memory_update.py`). Neither runs
   for a stopped turn. Which model does them is set in Settings (`app_settings`), else by `TITLE_MODEL` and
-  `MEMORY_PROVIDER` / `MEMORY_MODEL`.
+  `MEMORY_PROVIDER` / `MEMORY_MODEL`. A local memory model is called on Ollama's native `/api/chat` with
+  `num_ctx` `MEMORY_NUM_CTX` (8192) growing up to 32768. Its facts are filtered in code (length,
+  assistant advice, duplicates, at most 60) and a code check appends lost values. If the model fails,
+  `covers_until` does not move and the next turn retries.
 - **Streamed text is a preview.** `done` carries the cleaned answer, and the UI swaps it in.
 
 ---
@@ -998,7 +1003,8 @@ messages without a trace are built from `tool_executions`.
   saved answers have Retry and Copy.
 - **Thread memory**: the Context panel shows the memory version and recalled count. **View memory** opens
   a sheet (`chat/memory/`) with summary, facts, decisions and open items; facts have a chip that scrolls to
-  the source message, and everything can be edited.
+  the source message, and everything can be edited. A save over a newer version is a 409; **Reload** keeps
+  the draft.
 - **Long code blocks** (over 20 lines or 1200 characters) become cards that open the code panel
   (`chat/markdown/`).
 - **MCP sign-in**: `useMcpSignIn` opens the provider's page in a new tab and polls until the status changes.

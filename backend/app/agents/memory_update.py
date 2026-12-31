@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 
 from app.agents.background_models import get_background_models
 from app.agents.llm import create_llm, ollama_chat
-from app.agents.memory import covered, tail_start
+from app.agents.memory import CODE_CHECK, covered, fact_rank, tail_start
 from app.agents.prompts import MEMORY_PROMPT, NO_THINK_SWITCH
 from app.agents.think import strip_think
 from app.core.config import settings
@@ -33,6 +33,14 @@ log = get_logger(__name__)
 BATCH_TOKENS = 4000
 MESSAGE_CHARS = 8000
 SNIPPET_CHARS = 200
+# limits on what the model may keep as a fact; small models copy advice from the answers
+MAX_FACT_CHARS = 200
+MAX_FACTS = 60
+# step and list numbers, not values
+SMALL_NUMBER = re.compile(r"\d{1,2}")
+DECISION = re.compile(
+    r"\b(decided?|decision|agreed?|confirm(ed)?|chose|chosen|picked|going with|settled on)\b", re.I
+)
 _tasks: set[asyncio.Task] = set()
 # ponytail: a lock per chat for the life of the process; assumes a single API process
 _locks: defaultdict[UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -121,11 +129,43 @@ def keep_values(memory: Memory, messages: Sequence[Message]) -> None:
         # code in answers stays searchable in the index; what the user pasted is kept
         text = message.content if message.role == "user" else FENCE.sub(" ", message.content)
         for token in extract_tokens(text, message.role == "user"):
+            if message.role != "user" and SMALL_NUMBER.fullmatch(token):
+                continue
             if token not in text or _contains(blob, token):
                 continue
             fact = f"{message.role}: {_snippet(text, token)}"
             memory.facts.append({"text": fact, "source_message_id": str(message.id)})
             blob += "\n" + fact
+
+
+def _is_junk(text: str, role: str | None) -> bool:
+    """Too long, or the assistant's own words with no value or decision in them."""
+    if len(text) > MAX_FACT_CHARS:
+        return True
+    if role != "assistant" or DECISION.search(text):
+        return False
+    return all(SMALL_NUMBER.fullmatch(token) for token in extract_tokens(text))
+
+
+def filter_facts(
+    facts: Sequence[dict], roles: dict[str, str], protected: set[str] = frozenset()
+) -> list[dict]:
+    """Drop junk and repeats and cap the count. `protected` texts (the user's edits) always stay."""
+    best: dict[str, tuple[tuple[int, int], dict]] = {}
+    for index, fact in enumerate(facts):
+        text = fact["text"]
+        pinned = text in protected
+        role = roles.get(fact["source_message_id"])
+        if not pinned and not CODE_CHECK.match(text) and _is_junk(text, role):
+            continue
+        key = CODE_CHECK.sub("", text).casefold()
+        key = " ".join(re.sub(r"[.,;:!?]+(?=\s|$)|[\"'`*]", "", key).split())
+        rank = (3 if pinned else fact_rank(fact, roles), index)
+        if key not in best or rank > best[key][0]:
+            best[key] = (rank, fact)
+    ranked = sorted(best.values(), key=lambda entry: entry[0], reverse=True)
+    limit = max(MAX_FACTS, sum(rank[0] == 3 for rank, _ in ranked))
+    return [fact for _, fact in sorted(ranked[:limit], key=lambda entry: entry[0][1])]
 
 
 def parse_memory(raw: str, refs: dict[str, str]) -> Memory:
@@ -207,8 +247,13 @@ def _batches(messages: Sequence[Message]) -> list[list[Message]]:
 
 
 async def summarize_messages(
-    llm, previous: Memory, messages: Sequence[Message], no_think: bool
+    llm,
+    previous: Memory,
+    messages: Sequence[Message],
+    no_think: bool,
+    roles: dict[str, str] | None = None,
 ) -> Memory:
+    roles = roles or {str(m.id): m.role for m in messages}
     memory = previous
     for batch in _batches(messages):
         # short refs: small models mangle UUIDs
@@ -234,7 +279,18 @@ async def summarize_messages(
         )
         system = MEMORY_PROMPT + (f"\n{NO_THINK_SWITCH}" if no_think else "")
         reply = await llm.ainvoke([SystemMessage(system), HumanMessage(content)])
-        memory = merge(memory, parse_memory(reply.text, refs), edited_by_user=False)
+        produced = parse_memory(reply.text, refs)
+        known = {f["text"] for f in memory.facts}
+        # only the code check may write a role prefix: it exempts a fact from the filter
+        produced.facts = filter_facts(
+            [
+                f if f["text"] in known else {**f, "text": CODE_CHECK.sub("", f["text"])}
+                for f in produced.facts
+            ],
+            roles,
+            known,
+        )
+        memory = merge(memory, produced, edited_by_user=False)
     return memory
 
 
@@ -292,6 +348,7 @@ async def update_memory(conversation_id: UUID, input_tokens: int) -> None:
             log.warning("conversation_index_failed", exc_info=True)
 
         chosen = (await get_background_models()).memory
+        roles = {str(m.id): m.role for m in rows}
         produced = None
         before = Memory() if rebuild else _snapshot(row)
         if chosen.model:
@@ -302,7 +359,7 @@ async def update_memory(conversation_id: UUID, input_tokens: int) -> None:
                     else await create_llm(chosen.provider, chosen.model)
                 )
                 produced = await summarize_messages(
-                    llm, before, source, chosen.provider == "ollama"
+                    llm, before, source, chosen.provider == "ollama", roles
                 )
             except Exception as exc:
                 log.warning("memory_model_failed", extra={"reason": repr(exc)[:200]})
@@ -315,6 +372,7 @@ async def update_memory(conversation_id: UUID, input_tokens: int) -> None:
             row = await repository.get(conversation_id) or await repository.create(conversation_id)
             # merge into the row as it is now: the user may have edited it during the model call
             result = _snapshot(row)
+            protected = {f["text"] for f in result.facts} if row.edited_by_user else set()
             # a rebuild cannot tell what a user who edited meanwhile had removed: drop it
             applied = produced is not None and not (rebuild and row.edited_by_user)
             if applied:
@@ -322,6 +380,7 @@ async def update_memory(conversation_id: UUID, input_tokens: int) -> None:
                 row.model = chosen.model
             known = len(result.facts)
             keep_values(result, fresh)
+            result.facts = filter_facts(result.facts, roles, protected)
             row.summary, row.facts = result.summary, result.facts
             row.decisions, row.open_items = result.decisions, result.open
             # a failed model leaves the messages pending: sent verbatim, retried next turn.
@@ -329,7 +388,7 @@ async def update_memory(conversation_id: UUID, input_tokens: int) -> None:
             done_with_fresh = applied or not chosen.model
             if done_with_fresh:
                 row.covers_until_message_id = fresh[-1].id
-            if done_with_fresh or len(result.facts) > known:
+            if done_with_fresh or len(result.facts) != known:
                 row.version += 1
             await session.commit()
 

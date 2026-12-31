@@ -49,7 +49,7 @@ export function ContextPanel({ messages, contextLength, conversationId }: Props)
               </p>
               {usage.history_messages_included < usage.history_messages_total && (
                 <p className="text-muted-foreground text-xs">
-                  Older messages fall outside the memory window of {usage.memory_window} messages.
+                  Older messages are summarised into thread memory and recalled when relevant.
                 </p>
               )}
             </>
