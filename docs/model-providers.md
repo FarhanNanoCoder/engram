@@ -1,13 +1,13 @@
 # Model providers
 
-Engram runs chat and embeddings against OpenAI-compatible endpoints. Two chat providers are supported and selectable per request from the UI; embeddings use one fixed provider (changing it requires re-indexing: search only sees points made by the current `EMBEDDING_MODEL`).
+Engram runs chat against OpenAI-compatible endpoints, and embeddings through Ollama's native API by default. Two chat providers are supported and selectable per request from the UI; embeddings use one fixed provider (changing it requires re-indexing: search only sees points made by the current `EMBEDDING_MODEL`).
 
 | Role | Default | Alternative |
 |---|---|---|
 | Chat | Ollama (local) `qwen3:30b-a3b` | OpenRouter: open-weight models, plus any model you add |
 | Embeddings | Ollama (local) `qwen3-embedding:0.6b`, 1024 dims | any OpenAI-compatible `/v1/embeddings` |
 
-Ollama runs natively on the host (Metal GPU); containers reach it at `http://host.docker.internal:11434`.
+A small local model, `TITLE_MODEL` (`qwen3:0.6b`), names new chats; `make models` pulls all three. Ollama runs natively on the host (Metal GPU); containers reach it at `http://host.docker.internal:11434`.
 
 ## Settings (`backend/.env`)
 
@@ -24,7 +24,7 @@ Ollama runs natively on the host (Metal GPU); containers reach it at `http://hos
 | `EMBEDDING_PROVIDER` | `ollama` | `ollama` calls native `/api/embed`; `openai` calls `{EMBEDDING_BASE_URL}/embeddings` |
 | `EMBEDDING_BASE_URL` | `http://host.docker.internal:11434/v1` | a trailing `/v1` is dropped for the native call |
 | `EMBEDDING_NUM_CTX` | `2048` | Ollama context for the embedder; `/v1` ignores it and loads 32k (~5.7 GB vs ~1.1 GB) |
-| `TITLE_MODEL` | `qwen3:0.6b` | small local model that names a chat after its first answer (Ollama native `/api/chat`, 1k ctx, unloads after 30s); if missing or Ollama is down the truncated question stays; empty disables |
+| `TITLE_MODEL` | `qwen3:0.6b` | small local model that names a chat after its first answer (Ollama native `/api/chat`, 1k ctx, unloads after 30s); if missing or Ollama is down the truncated question stays |
 | `OLLAMA_KEEP_ALIVE` | `2m` | idle models unload after this; `make ollama` passes it to `ollama serve` |
 | `EMBEDDING_API_KEY` | `ollama` | |
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | |

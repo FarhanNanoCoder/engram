@@ -6,6 +6,7 @@ Enter and reading the answer. For the component-by-component reference, see
 
 Contents: [big picture](#1-the-big-picture) · [words](#2-words-used-here) ·
 [ingestion](#part-a-how-knowledge-gets-in) · [one chat message](#part-b-one-chat-message-end-to-end) ·
+[MCP sign-in](#part-c-signing-in-to-an-mcp-server-oauth) ·
 [worked example](#worked-example-1-search-then-a-follow-up) ·
 [MCP example](#worked-example-2-an-mcp-tool) · [failures](#failure-paths) · [cheat sheet](#cheat-sheet)
 
@@ -243,6 +244,7 @@ The turn has three phases. Only the first and last touch the database for long e
     |                  |- 11 lock, save>|               |               |                |
     |<= 12 done =======|                |               |               |                |
     |- 13 GET /conversations/{id} ----->|               |               |                |
+    |                  | 14 first answer only: name the chat (background, small model)   |
 ```
 
 Numbers match the steps below. `<=` is an event on the open response (Server-Sent Events). Step 13
@@ -253,7 +255,9 @@ steps without events and replies once at the end.
 ### Step 1. You press Enter (`frontend/src/features/chat/`)
 
 `ChatComposer` trims the text (Shift+Enter is a new line). From 3600 characters it shows a counter, and
-above 4000 Send is disabled. `ChatView.send` adds the chosen provider and model, and `useChat` starts a
+above 4000 Send is disabled. Provider, model and source are picked in a popover in the chat header, left
+of the Context button (`ChatSettingsPopover`; its button reads "model · source"). `ChatView.send` adds the
+chosen provider and model, and `useChat` starts a
 live turn (`features/chat/stream/turnStore.ts`) that calls `POST /api/v1/chat/stream`
 (`frontend/src/api/chatStream.ts`).
 
@@ -293,7 +297,8 @@ budget needs it. See [model-providers.md](model-providers.md).
 
 An unknown `conversation_id` is a 404. A new chat is created right after step 6, titled with the first 60
 characters of your message, so the `start` event can carry its id and the browser can open its URL.
-If the turn then fails, the empty chat is deleted. `POST /chat` creates it at step 11 instead.
+If the turn then fails, the empty chat is deleted. `POST /chat` creates it at step 11 instead. The
+60 characters are a placeholder: a better title arrives after the first answer (step 14).
 
 ### Step 4. Memory (`agents/memory.py`)
 
@@ -309,6 +314,8 @@ Only the newest `MEMORY_WINDOW_MESSAGES` (10) messages go in, oldest first. It i
 not tokens. Only the text of earlier questions and answers is included: no old chunks, tool calls or
 sources. Old `[n]` markers are removed too, since they pointed at an earlier turn's sources. So a
 follow-up usually needs a fresh search.
+
+A retry (below) takes its history from before the question being re-asked.
 
 ### Step 5. Prompt assembly: exactly what the model sees
 
@@ -353,13 +360,15 @@ UI only offers a repository scope; `document_id` is for direct API callers.
  each message:                                                 v
    load_mcp_tools() reads the table (no network)
    keep servers that are enabled AND connected, drop tools you switched off
+     (needs_auth and error servers offer nothing)
   (unreadable stored headers --> server marked "error" and left out)
    name each one:  mcp_<server>_<tool>   (safe characters, max 64, _2 _3 on clashes)
    description:    "[MCP: <server name>] ..."
 ```
 
 The tool list is cached, so having MCP servers costs no network time unless a tool is really used.
-See [mcp.md](mcp.md).
+A server waiting for sign-in ([Part C](#part-c-signing-in-to-an-mcp-server-oauth)) is skipped until you
+connect it. See [mcp.md](mcp.md).
 
 ### Step 7. The agent loop (`agents/agent_loop.py`)
 
@@ -441,6 +450,24 @@ The search always runs, even for "hello". There is one search and one LLM call. 
 Stop before the run starts saves nothing from the turn. Once saving has begun, it finishes normally.
 The browser keeps the partial turn on screen and re-reads the chat a few times to get the saved copy.
 
+### Retry: answering again
+
+Every saved answer has Retry and Copy buttons. Retry sends the same route with `retry_message_id`
+instead of a new message.
+
+```
+ Retry on answer a2        u1  a1  [u2]  a2  u3  a3
+                           |----|    |    ^
+                           history   |    +-- rewritten in place: same id, new content,
+                                     |        meta and tool runs
+                                     +------- question asked again
+                           u3 and a3 are left alone
+```
+
+It uses the model and source selected now, so you can retry with a different model. No new user message
+is created, and the title is not touched. A failed retry keeps the old answer. So does a stopped one,
+unless it already had some text. See [streaming.md](streaming.md#retry-a-response).
+
 ### Built-in tools: when and what
 
 The model picks a tool from its description and the system prompt. No code routes the question.
@@ -516,6 +543,7 @@ Every backend service validates access tokens itself in the `require_auth` middl
    |
    v
  open connection (URL + decrypted headers) --> tools/call "add" --> close
+   |    OAuth server: adds "Authorization: Bearer <access token>", refreshing it if needed
    |                                  whole thing limited to MCP_TIMEOUT_SECONDS (30)
    v
  join text parts  (other content -> "[image content omitted]" and so on)
@@ -531,8 +559,9 @@ The connection is opened only now, when the model really uses the tool (`mcp/cli
 `mcp/results.py`). Arguments are not checked by Engram; the MCP server does that. If the server reports
 an error or cannot be reached, the tool is marked `failed` and the model is told why. If the server
 cannot be reached at all, it is also marked `error` (in its own short database session). A later call
-that works marks it `connected` again. Output is wrapped and escaped because it is untrusted. It cannot
-be cited.
+that works marks it `connected` again. If the server answers 401 and the token cannot be refreshed, the
+server is marked `needs_auth` instead, and the model is told "Sign-in required". Output is wrapped and
+escaped because it is untrusted. It cannot be cited.
 
 ### Step 9. The model reads the results and decides again
 
@@ -612,18 +641,126 @@ On the new-chat screen it already moved you to the new thread at `start`.
 
 ```
  +-------------------------------------------------------------+---------------------------+
+ | chat title                       [ model · source ] [Context]                           |
+ +-------------------------------------------------------------+---------------------------+
  |                                   [ your question bubble ]  | Context        (panel)    |
  |                                                             |   used / window  percent  |
- | thinking blocks and tool steps         TraceTimeline        |   stacked bar + legend    |
+ | > thinking and tool steps (folds)      TraceTimeline        |   stacked bar + legend    |
  | answer text, [1] [2] are buttons       AnswerMarkdown       |   history: X of Y msgs    |
- | Sources: cards with location, score    SourceList           |   latest turn             |
- | model  time  tokens  chunks            ChatMetaBar          |   thread totals           |
+ | [ long code block: Open ]              CodeBlock            |   latest turn             |
+ | > Sources (folded, chips)              SourceList           |   thread totals           |
+ | model  time  tokens  chunks  [retry][copy]                  |                           |
  +-------------------------------------------------------------+---------------------------+
 ```
+
+The thinking and step list is open while the answer streams and folds when it is done. Sources start
+folded. A code block over 20 lines or 1200 characters becomes a card once the answer is finished; **Open**
+shows it in a right panel with Copy and Download. The panel can be dragged from 360px up to the smaller of
+60% of the window and 900px (below 1400px wide it is a slide-over sheet).
 
 Clicking `[n]` opens that source card. Only plain text is turned into links, never code. The context panel reads `metadata.context` of the latest
 answer (`context/ContextPanel.tsx`) and adds up thread totals from all messages. Images in answers are
 shown as their alt text only, so an answer cannot leak data through an image URL.
+
+### Step 14. Naming the chat (`agents/titles.py`)
+
+This happens only after the first answer of a chat (not on retry or Stop). It runs as a background task,
+so `done` never waits for it.
+
+```
+ saved --> schedule_title
+              |
+              v
+           Ollama /api/chat   TITLE_MODEL (qwen3:0.6b), num_ctx 1024, keep_alive 30s
+              |               question (first 1000 chars) + answer (first 300 chars)
+              v
+           "3 to 6 words" --> clean it --> replace the placeholder title (only if unchanged)
+              |
+              +-- Ollama down, model missing, empty reply --> keep the truncated question
+
+ browser: after done, reloads the chat list and the chat again at 3 s and 10 s
+```
+
+It always uses local Ollama, even when the chat ran on OpenRouter.
+
+---
+
+## Part C: Signing in to an MCP server (OAuth)
+
+Some MCP servers want you to sign in. Engram follows the
+[MCP authorization spec](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization).
+The MCP SDK does discovery, registration, PKCE and refresh; `mcp/oauth.py` adds the database store and the
+callback. Details and API shapes are in [mcp.md](mcp.md#sign-in-oauth).
+
+```
+ Browser                 Engram API                    MCP server          Authorization server
+    |                        |                              |                        |
+    |- add / refresh ------->|- initialize, tools/list ---->|                        |
+    |                        |<- 401 -----------------------|                        |
+    |<- status needs_auth ---|  (saved, no tools)           |                        |
+    |                        |                              |                        |
+    |  you click Connect (a blank tab opens at once)        |                        |
+    |- POST /mcp/servers/{id}/oauth/start ->|               |                        |
+    |                        |- ask again ----------------->|                        |
+    |                        |<- 401 + challenge -----------|                        |
+    |                        |- protected resource metadata>|                        |
+    |                        |- authorization server metadata ---------------------->|
+    |                        |- register client (first time) ----------------------->|
+    |                        |  make state + PKCE verifier, store them               |
+    |<- {authorization_url} -|                              |                        |
+    |                        |                              |                        |
+    |- new tab: sign in and approve ------------------------------------------------>|
+    |<- redirect to callback?code&state --------------------------------------------- |
+    |- GET /mcp/oauth/callback/{issuer_hash} ->|            |                        |
+    |                        |- code + verifier ------------------------------------>|
+    |                        |<- access token + refresh token -----------------------|
+    |                        |  store encrypted in mcp_oauth_entries                 |
+    |                        |- tools/list with Bearer ---->|                        |
+    |<- "Signed in" page ----|  status connected, tools cached                       |
+    |                        |                              |                        |
+    |- GET /mcp/servers every 2 s until the status changes, then the tools show      |
+```
+
+- **Trigger.** A 401 with no usable token gives `status: needs_auth`. The card shows **Needs sign-in** and
+  **Connect**.
+- **Discovery.** The server's 401 or `/.well-known/oauth-protected-resource` names the authorization
+  server. That server's `/.well-known/oauth-authorization-server` (or `openid-configuration`) names its
+  endpoints.
+- **Registration.** Engram registers itself on the fly (Dynamic Client Registration), so there is no client
+  id to configure.
+- **PKCE (S256).** The authorization URL carries a hash of a secret verifier. Only Engram can swap the code
+  for tokens.
+- **Redirect.** It is `PUBLIC_API_URL` + `/api/v1/mcp/oauth/callback/{issuer_hash}`. `PUBLIC_API_URL`
+  (default `http://localhost:8000`) must be how your browser reaches the API, and its host must be in
+  `ALLOWED_HOSTS`. Plain `http` works only on `localhost`. With `make prod`, only the frontend port is
+  published, so use `http://localhost:3000`.
+- **Waiting.** The browser gives up polling after 5 minutes. The card keeps a link to the sign-in page
+  while it waits.
+
+### After you are connected
+
+```
+ MCP request (list or call) --> token close to expiry? --> refresh first
+                            --> 401? -------------------> refresh and retry
+                                                              |
+                              refresh refused, or no refresh token
+                                                              v
+                                              status needs_auth, Connect again
+```
+
+If the authorization server is only unreachable, you see an ordinary `error`, not a sign-in request.
+
+**Disconnect** (in the server's menu) asks the provider to revoke the tokens where it supports that, deletes
+everything stored for the server, clears its tools and sets `needs_auth`. Deleting the server or changing
+its URL also removes the stored sign-in.
+
+### Servers where this does not work
+
+Some providers register only approved clients. Figma's remote server answers HTTP 403 to Engram's
+registration. A provider with no registration endpoint cannot work either. The reason is shown on the card.
+
+If a server accepts a fixed token, add it as an `Authorization` header instead. A header you enter always
+wins: OAuth is then not used for that server, and a 401 is a plain `error`.
 
 ---
 
@@ -774,6 +911,7 @@ What differs from a search turn:
    +- embedding or Qdrant down .............. tool failed --> model told "Error: ..."  chat goes on
    +- search finds nothing .................. "No relevant content found."            chat goes on
    +- MCP server unreachable ................ tool failed, server marked "error"      chat goes on
+   +- MCP sign-in expired, refresh refused .. tool failed, server "needs_auth"        chat goes on
    +- bad arguments / unknown tool .......... tool failed --> model may try again      chat goes on
    +- 5 calls used, still wants tools ....... one last call without tools             answer
    |
@@ -825,6 +963,8 @@ in each answer's metadata, the step timeline and the logs (`make logs`).
 | Embed query and search | `retrieval/retriever.py` | `RETRIEVAL_TOP_K`, `RETRIEVAL_SCORE_THRESHOLD` | under a second |
 | Build context | `retrieval/context.py` | `CONTEXT_TOKEN_BUDGET` | milliseconds |
 | MCP call | `mcp/client.py` | `MCP_TIMEOUT_SECONDS`, `MCP_MAX_RESULT_CHARS` | depends on the server |
+| MCP sign-in | `mcp/oauth.py` | `PUBLIC_API_URL` | as long as you take |
+| Chat title | `agents/titles.py` | `TITLE_MODEL` | after the answer, in the background |
 | Summarize / analyze | `agents/chains/` | same model as the chat | one extra LLM call |
 | Stream events | `agents/events.py`, `think.py` | (none) | as the model writes |
 | Curate answer | `agents/citations.py`, `think.py` | (none) | milliseconds |

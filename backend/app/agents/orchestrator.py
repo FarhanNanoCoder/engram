@@ -291,7 +291,12 @@ class ChatOrchestrator:
                 message_id=reply.id,
             )
         placeholder = request.message[:TITLE_LENGTH] if request.message else ""
-        first_turn = not request.retry_message_id and usage.history_messages_total == 0
+        # a title chosen by the user (POST /conversations) is kept
+        needs_title = (
+            not request.retry_message_id
+            and usage.history_messages_total == 0
+            and conversation.title in (None, "", placeholder)
+        )
         await ConversationRepository(session).touch(
             conversation, title=None if conversation.title else placeholder
         )
@@ -306,9 +311,8 @@ class ChatOrchestrator:
             stopped=stopped,
         )
         await session.commit()
-        if first_turn and not stopped:
-            title = conversation.title or placeholder
-            schedule_title(conversation.id, request.message, answer, title)
+        if needs_title and not stopped:
+            schedule_title(conversation.id, request.message, answer, placeholder)
         log.info("chat_completed", extra=metadata.model_dump(exclude={"model"}))
         return response
 

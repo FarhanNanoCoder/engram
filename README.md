@@ -20,11 +20,13 @@ that point to the file and lines it used. It runs on your own machine, with loca
 - **Ask questions.** A tool-calling agent searches, reads, and answers with `[n]` citations you can open.
 - **Watch it think.** Reasoning, tool steps and the answer stream in live. You can stop at any time.
 - **Pick your model.** Local Ollama by default, or OpenRouter, including models you add yourself.
-- **Add more tools.** Connect remote MCP servers and the agent can use their tools too.
+- **Add more tools.** Connect remote MCP servers, with OAuth sign-in or headers, and the agent can use their tools too.
 - **See the context window.** A panel shows how much was history, tool results, answer and free space.
-- **Keep keys safe.** API keys and MCP headers are encrypted before they are stored.
+- **Keep keys safe.** API keys, MCP headers and sign-in tokens are encrypted before they are stored.
 
-The interface is React 19 with shadcn/ui, in purple on a dark navy base. Dark is the default.
+The interface is React 19 with shadcn/ui and Nunito Sans, teal on a dark navy base. Dark is the default.
+New chats name themselves, answers can be retried or copied, and long code blocks open in a resizable
+side panel.
 
 ## How it works
 
@@ -91,7 +93,7 @@ markers that point to nothing are removed. The full story is in [the pipeline gu
 ```bash
 git clone https://github.com/FarhanNanoCoder/engram.git
 cd engram
-make models   # pull qwen3:30b-a3b (chat) and qwen3-embedding:0.6b (embeddings)
+make models   # pull qwen3:30b-a3b (chat), qwen3-embedding:0.6b (embeddings), qwen3:0.6b (titles)
 make dev      # create backend/.env, start the stack, print the URLs
 ```
 
@@ -117,7 +119,7 @@ When you're done, `make stop` shuts everything down and unloads the local models
    in Settings wins over the one in the environment.
 2. Under **OpenRouter models** in Settings, add any model by its id, for example
    `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, with an optional display name.
-3. Pick it in the chat's model picker. Your own models are listed first.
+3. Pick it in the model picker at the top right of the chat. Your own models are listed first.
 
 The picker also lists open-weight models that support tools. Added models without tool support still
 work: Engram searches your docs first and hands the results to the model. Embeddings stay on Ollama
@@ -127,6 +129,8 @@ unless you change them in the config. More in [model providers](docs/model-provi
 
 Open the MCP panel from the button in the left sidebar footer, or press Ctrl/Cmd+Shift+M. Add a server
 by URL (streamable HTTP or SSE), with headers if it needs them, and switch its tools on or off.
+If a server asks you to sign in, press **Connect**
+([how it works](docs/pipeline.md#part-c-signing-in-to-an-mcp-server-oauth)).
 Only connect servers you trust. Details in [MCP servers](docs/mcp.md).
 
 ## Commands
@@ -165,8 +169,13 @@ Backend settings live in `backend/.env`. `make setup` (or `make dev`) creates it
 | `OLLAMA_CONTEXT_LENGTH` | `32768` | Context window for local models |
 | `OPENROUTER_API_KEY` | empty | Optional, can be set in the UI instead |
 | `OPENROUTER_CHAT_MODEL` | `qwen/qwen3-30b-a3b` | Default OpenRouter model |
+| `TITLE_MODEL` | `qwen3:0.6b` | Small local model that names new chats |
+| `OLLAMA_KEEP_ALIVE` | `2m` | Idle local models unload after this |
+| `EMBEDDING_PROVIDER` | `ollama` | `ollama` (native API) or `openai` (any `/v1` endpoint) |
+| `EMBEDDING_NUM_CTX` | `2048` | Context for the embedder, keeps its memory small |
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | Changing it means re-indexing everything |
 | `EMBEDDING_DIMENSIONS` | `1024` | Must match the embedding model |
+| `PUBLIC_API_URL` | `http://localhost:8000` | Where your browser reaches the API; MCP sign-in returns here |
 | `GITHUB_TOKEN` | empty | Optional, sent only when downloading a repo archive |
 
 The frontend reads `frontend/.env` (app name), `.env.development` and `.env.production`
@@ -246,7 +255,7 @@ Please read this before you put Engram anywhere but your own machine.
 
 - It is **single-user and has no authentication**. Anyone who can reach the API can do anything.
 - Ports listen on `127.0.0.1` only. **Don't expose it publicly** without adding authentication first.
-- API keys and MCP headers are encrypted at rest and never returned in full. If you change
+- API keys, MCP headers and sign-in tokens are encrypted at rest and never returned in full. If you change
   `SECRET_KEY`, you'll need to enter them again.
 - The backend will call any MCP URL you enter, including internal addresses.
 - Defences against prompt injection lower the risk, but don't remove it.

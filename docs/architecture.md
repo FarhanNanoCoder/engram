@@ -143,10 +143,11 @@ rechecked. Every response also gets `nosniff`, `X-Frame-Options: DENY` and a ref
 | Target | What it does |
 |---|---|
 | `make setup` | create `backend/.env` with a random `SECRET_KEY` (only if missing) |
-| `make models` | `ollama pull` the embedding and chat models |
+| `make models` | `ollama pull` the embedding, chat and title models |
 | `make ollama` | check Ollama is installed, start it if needed, wait until it answers |
 | `make dev` | setup, ollama, build and start in the background (fresh anonymous volumes), wait, print URLs |
 | `make stop` | stop dev and prod stacks and orphans, a Vite started from `frontend/`, unload local models |
+| `make ollama-stop` | unload every loaded model and quit Ollama |
 | `make logs` / `make ps` / `make restart` | follow logs / status / restart api and worker |
 | `make migrate` | `alembic upgrade head` |
 | `make seed` | upload the sample docs in `backend/tests/fixtures/docs` |
@@ -155,7 +156,7 @@ rechecked. Every response also gets `nosniff`, `X-Frame-Options: DENY` and a ref
 | `make prod` / `make prod-down` | production stack |
 | `make clean` | stop and delete volumes (all data) |
 
-`make ollama` passes `OLLAMA_CONTEXT_LENGTH` from `backend/.env` to the Ollama it starts. An Ollama
+`make ollama` passes `OLLAMA_CONTEXT_LENGTH` and `OLLAMA_KEEP_ALIVE` from `backend/.env` to the Ollama it starts. An Ollama
 that is already running keeps its own setting. On Linux, containers reach Ollama only if it was started
 with `OLLAMA_HOST=0.0.0.0`.
 
@@ -195,8 +196,8 @@ use a repository straight from the route.
 | `db/` | `session.py`, `models/`, `repositories/`, `migrations/` |
 | `ingestion/` | `service` (register, retry, delete), `pipeline`, `parsers/`, `chunkers/`, `embedding`, `sources` (GitHub) |
 | `retrieval/` | `vector_store` (Qdrant), `retriever` (dedupe), `service`, `context` (builds `<source>` blocks) |
-| `agents/` | `orchestrator`, `agent_loop`, `budget`, `tools/`, `chains/`, `providers/`, prompts, memory, citations, `think`, `context_usage`, `llm`, `events` (live events and trace) |
-| `mcp/` | `client`, `service`, `naming`, `headers`, `results` |
+| `agents/` | `orchestrator`, `agent_loop`, `budget`, `tools/`, `chains/`, `providers/`, prompts, memory, citations, `titles`, `think`, `context_usage`, `llm`, `events` (live events and trace) |
+| `mcp/` | `client`, `service`, `oauth`, `naming`, `headers`, `results` |
 | `workers/` | `ingestion_worker` |
 
 ### Conventions
@@ -414,7 +415,9 @@ Retrieval uses no chat model, so you can test it on its own. Code: `retrieval/`.
 ## 8. Chat and the agent turn
 
 Two routes run the same turn. Both take
-`{message, conversation_id?, repository_id?, document_id?, provider?, model?}`.
+`{message, conversation_id?, repository_id?, document_id?, provider?, model?, retry_message_id?}`.
+With `retry_message_id`, an earlier answer is regenerated in place and `message` is not needed
+([retry](streaming.md#retry-a-response)).
 
 - `POST /chat/stream` sends progress as it happens (Server-Sent Events). The web UI uses this one.
 - `POST /chat` returns one `ChatResponse` at the end.
@@ -532,7 +535,9 @@ Things worth knowing:
   same answer, thinking and steps.
 - **Thinking** is shown and saved, but never sent back to the model. History is message text only.
 - **`/no_think`** is added to the system prompt for Ollama unless `OLLAMA_THINK=true`.
-- **Titles** are the first 60 characters of the first question.
+- **Titles** start as the first 60 characters of the first question. After the first answer, a background
+  task asks the local `TITLE_MODEL` for a 3 to 6 word title (`agents/titles.py`). If that fails, the
+  placeholder stays.
 - **Streamed text is a preview.** `done` carries the cleaned answer, and the UI swaps it in.
 
 ---
@@ -573,7 +578,7 @@ Only `[a-zA-Z0-9_-]`, max 64 characters, `_2`, `_3` added on clashes. The descri
 
 ## 10. Model providers
 
-Chat and embeddings both speak the OpenAI API. Full details: [model-providers.md](model-providers.md).
+Chat speaks the OpenAI API. Embeddings use Ollama's native API by default. Full details: [model-providers.md](model-providers.md).
 
 | | Ollama | OpenRouter |
 |---|---|---|
@@ -652,19 +657,24 @@ agent. Details: [mcp.md](mcp.md).
           v                                                                  |
  connect -> initialize -> tools/list                                         v
           |                                                bind them next to the built-in tools
-    +-----+------+                                                           |
-    v            v                                           model calls mcp_<server>_<tool>?
- connected     error                                                         |
- cache tools   clear tools, set last_error                                   v
+    +-----+------+--------------+                                            |
+    v            v              v (401, no usable token)    model calls mcp_<server>_<tool>?
+ connected     error        needs_auth                                       |
+ cache tools   clear tools, clear tools, wait for Connect                    v
                                                            connect -> tools/call -> close
                                                            truncate, wrap as <tool_output>
                                                              |
                                           cannot connect? mark server "error"
+                                          401, no refresh? mark it "needs_auth"
                                           call works?     mark it "connected" again
 ```
 
 The tool list is cached so a chat turn costs no network traffic unless a tool is really used. Transports
 are `streamable_http` (default) and `sse`. There is no stdio; Engram never starts a local process.
+
+Servers can also use OAuth: **Connect** on a `needs_auth` server signs you in, and every later request
+carries the access token, refreshed when needed. The whole flow is in
+[pipeline.md](pipeline.md#part-c-signing-in-to-an-mcp-server-oauth).
 
 A server in `error` offers no tools until you refresh it (or change its URL, transport or headers). The
 same happens if its stored headers can no longer be decrypted. A tool that fails or is slow does not
@@ -771,19 +781,27 @@ average latency). Older messages without this data are fine.
  | api_key_encrypted       |        | headers_encrypted, enabled              |
  +-------------------------+        | disabled_tools (jsonb), tools (jsonb)   |
                                     | status, last_error, last_checked_at     |
+                                    +--------------------+--------------------+
+                                                         | 1  n
+                                    +--------------------+--------------------+
+                                    | mcp_oauth_entries                       |
+                                    |-----------------------------------------|
+                                    | key PK, server_id FK casc, kind         |
+                                    | value_encrypted, expires_at             |
                                     +-----------------------------------------+
 ```
 
-Deleting a document or conversation cascades to its rows. The last three tables stand alone.
+Deleting a document, conversation or MCP server cascades to its rows. `custom_models` and
+`provider_credentials` stand alone.
 An assistant message keeps its sources, trace and stopped flag in `messages.meta`.
 
 - Primary keys are UUIDs, except `provider_credentials.provider`.
-- All tables except `document_chunks` have `created_at`. `documents`, `ingestion_jobs`, `conversations`,
+- All tables except `document_chunks` and `mcp_oauth_entries` have `created_at`. `documents`, `ingestion_jobs`, `conversations`,
   `provider_credentials`, `mcp_servers` and `custom_models` also have `updated_at`.
 - Enums are stored as strings (`db/models/enums.py`): `SourceType` (`pdf`, `markdown`, `text`, `code`,
   `github`), `DocumentStatus`, `JobStatus`, `JobStage`, `McpTransport`, `McpStatus`.
 - Migrations: `0001_initial`, `0002_provider_credentials`, `0003_mcp_servers`,
-  `0004_custom_models`.
+  `0004_custom_models`, `0005_custom_model_status`, `0006_mcp_oauth`.
 
 ---
 
@@ -818,11 +836,17 @@ All routes are under `/api/v1` (`API_PREFIX`). Interactive docs: http://localhos
 | POST | `/settings/models` | `{provider: "openrouter", model_id, display_name?}` | 201 `CustomModelOut`, 409 if added, 422 |
 | PATCH | `/settings/models/{id}` | `{display_name}` | `CustomModelOut` |
 | DELETE | `/settings/models/{id}` | | 204 |
+| GET | `/settings/models/catalog` | `?q&limit` | OpenRouter catalog search ([details](model-providers.md#finding-models-search-instead-of-typing-ids)) |
+| GET | `/settings/models/ollama/inspect` | `?name` | `OllamaModelInfo` |
+| POST | `/settings/models/{id}/pull` | | retries a failed download |
 | GET | `/mcp/servers` | | `McpServerOut[]` |
 | POST | `/mcp/servers` | `McpServerCreate` | 201 `McpServerOut` |
 | PATCH | `/mcp/servers/{server_id}` | `McpServerUpdate` | `McpServerOut` |
 | DELETE | `/mcp/servers/{server_id}` | | 204 |
 | POST | `/mcp/servers/{server_id}/refresh` | | `McpServerOut` |
+| POST | `/mcp/servers/{server_id}/oauth/start` | | `{authorization_url}` |
+| POST | `/mcp/servers/{server_id}/oauth/disconnect` | | `McpServerOut` |
+| GET | `/mcp/oauth/callback/{issuer_hash}` | `?code&state` | HTML page, opened by the browser |
 
 Main request bodies (exact shapes in `backend/app/schemas/`):
 
@@ -830,7 +854,8 @@ Main request bodies (exact shapes in `backend/app/schemas/`):
 SearchRequest  { query (1..2000), top_k? (1..50), score_threshold? (0..1),
                  document_id?, repository_id?, source_type?, chunk_type? }
 ChatRequest    { message (1..4000), conversation_id?, repository_id?, document_id?,
-                 provider? ("ollama" | "openrouter"), model? }
+                 provider? ("ollama" | "openrouter"), model?,
+                 retry_message_id? (then conversation_id is required, message is not) }
 ```
 
 ---
@@ -864,11 +889,11 @@ progress: documents and jobs every 2 s (jobs drop to 15 s when idle), health eve
 ```
  +------------+--------------------------------------------------+-----------------+
  | left nav   |  page (main)                                     | MCP servers     |
- |            |  Chat page:                                      | panel           |
+ |            |  Chat page:            [model · source][Context] | panel           |
  |  Chat      |  +-------------+------------------+------------+ |                 |
- |  Documents |  | conversation| messages         | Context    | | add, edit,      |
- |  Ingestion |  | list        |                  | panel      | | refresh, delete |
- |  Search    |  |             | model picker     |            | | toggle tools    |
+ |  Documents |  | conversation| messages         | Context or | | add, edit,      |
+ |  Ingestion |  | list        |                  | code panel | | connect, delete |
+ |  Search    |  |             |                  |            | | toggle tools    |
  |  Settings  |  |             | composer         |            | |                 |
  |------------|  +-------------+------------------+------------+ |                 |
  | footer:    |                                                  |                 |
@@ -886,7 +911,9 @@ The two right panels depend on the window width (`hooks/usePanel.ts`):
  >= 1700 px     both can be docked
 ```
 
-Docked panels remember whether they were open (`localStorage`).
+Docked panels remember whether they were open (`localStorage`). The code panel is the exception: opening
+it closes the other two, and it is never remembered. Its width can be dragged from 360px to
+min(60vw, 900px), always leaving 400px for the chat, and that width is saved.
 
 - `components/layout/AppShell.tsx` holds the left sidebar, the page and a right slot. `App.tsx` puts
   `features/mcp/McpSidebar` in that slot, so MCP management is available on every page.
@@ -918,8 +945,14 @@ messages without a trace are built from `tool_executions`.
   parameters, quantization and device fit, then Add or Download & add with live progress) and
   `OpenRouterSection` (one API key row with Replace/Remove, then models added from a searchable catalog
   or an exact id with "Did you mean" suggestions).
-- **Model picker** in chat is a searchable combobox (`chat/ModelCombobox.tsx`): "Your models" first,
-  then Free / Paid for OpenRouter or Installed for local models.
+- **Model and source** are one popover in the chat header (`chat/ChatSettingsPopover.tsx`): provider,
+  a searchable model list ("Your models" first, then Free / Paid for OpenRouter or Installed for local
+  models), and the source (all knowledge or one repository).
+- **Responses**: thinking and tool steps fold away when the answer is done, sources start folded, and
+  saved answers have Retry and Copy.
+- **Long code blocks** (over 20 lines or 1200 characters) become cards that open the code panel
+  (`chat/markdown/`).
+- **MCP sign-in**: `useMcpSignIn` opens the provider's page in a new tab and polls until the status changes.
 - **Stop** is a button in the composer, or Esc. Reloading or closing the tab also stops the turn.
 - **New chats** get their URL as soon as `start` arrives. Drafts are kept per thread (`chat/drafts.ts`).
 - **Composer**: a counter appears from 3600 characters. Send is disabled above 4000; text is never cut.
@@ -932,7 +965,8 @@ messages without a trace are built from `tool_executions`.
 
 ### Theming, routing, motion
 
-- Colors are CSS variables in `src/index.css`: purple primary on a dark blue base. Dark is the default;
+- Colors are CSS variables in `src/index.css`: teal primary, with a dark navy base in dark mode. The font
+  is Nunito Sans (Geist Mono for code). Dark is the default;
   the choice is stored as `engram.theme` and applied in `index.html` before React loads.
 - Routes (`App.tsx`): `/`, `/chat/:conversationId`, `/documents`, `/ingestion`, `/search`, `/settings`,
   and a 404.
@@ -950,7 +984,7 @@ messages without a trace are built from `tool_executions`.
 |---|---|
 | Untrusted content | retrieved text and MCP output are wrapped in tags, tags inside them are escaped, and the system prompt says never to follow instructions found there |
 | Tools | built-ins are read-only over indexed data; arguments validated; loop capped |
-| Secrets at rest | OpenRouter key and MCP headers are Fernet-encrypted, key = SHA-256 of `SECRET_KEY` |
+| Secrets at rest | OpenRouter key, MCP headers and OAuth tokens are Fernet-encrypted, key = SHA-256 of `SECRET_KEY` |
 | Secrets on the way out | API returns a masked key and header names only |
 | Uploads | filename sanitized, extension allowlist, `MAX_UPLOAD_MB`, text and chunk caps |
 | GitHub | strict URL and branch patterns, size limits, archive read in memory, nothing executed |
@@ -986,6 +1020,7 @@ Read these before exposing Engram to anyone:
   conversation list; it is not a security boundary. Anyone who can reach the API can do anything.
 - **SSRF.** MCP URLs are not restricted. The backend will call whatever `http(s)` address you enter,
   including internal ones.
+- The MCP OAuth callback is not tied to a browser session; every sign-in belongs to the one local user.
 - MCP URLs are stored and returned in plain text. Put secrets in headers, not in the URL.
 - Prompt-injection defences reduce risk; they do not remove it. Only connect MCP servers you trust.
 
@@ -1028,8 +1063,10 @@ Backend settings live in `backend/app/core/config.py` and are read from `backend
 | | `OLLAMA_THINK`, `OLLAMA_CONTEXT_LENGTH` | `false`, `32768` |
 | | `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` | empty, `https://openrouter.ai/api/v1` |
 | | `OPENROUTER_CHAT_MODEL` | `qwen/qwen3-30b-a3b` |
+| | `TITLE_MODEL`, `OLLAMA_KEEP_ALIVE` | `qwen3:0.6b`, `2m` |
 | | `LLM_TEMPERATURE`, `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES` | `0.1`, `180`, `2` |
-| Embeddings | `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY` | `http://host.docker.internal:11434/v1`, `ollama` |
+| Embeddings | `EMBEDDING_PROVIDER`, `EMBEDDING_NUM_CTX` | `ollama`, `2048` |
+| | `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY` | `http://host.docker.internal:11434/v1`, `ollama` |
 | | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | `qwen3-embedding:0.6b`, `1024` |
 | | `EMBEDDING_BATCH_SIZE` | `64` |
 | Chunking | `CHUNK_SIZE_TOKENS`, `CHUNK_OVERLAP_TOKENS` | `800`, `120` |
@@ -1038,6 +1075,7 @@ Backend settings live in `backend/app/core/config.py` and are read from `backend
 | Token budget | `CONTEXT_DEFAULT_TOKENS`, `COMPLETION_RESERVE_TOKENS` | `32768`, `2048` |
 | Agent | `AGENT_MAX_ITERATIONS`, `MEMORY_WINDOW_MESSAGES` | `5`, `10` |
 | MCP | `MCP_TIMEOUT_SECONDS`, `MCP_MAX_RESULT_CHARS` | `30`, `8000` |
+| | `PUBLIC_API_URL` | `http://localhost:8000` |
 | Uploads | `UPLOAD_DIR`, `MAX_UPLOAD_MB` | `/data/uploads`, `20` |
 | | `ALLOWED_EXTENSIONS` | documents and common source files, see `config.py` |
 | | `MAX_EXTRACTED_CHARS`, `MAX_CHUNKS_PER_DOCUMENT` | `5000000`, `5000` |

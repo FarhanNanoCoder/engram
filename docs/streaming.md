@@ -20,7 +20,7 @@ A comment line `: ping` is sent every 15 s while idle. Response headers include 
 
 | Event | Data | When |
 |---|---|---|
-| `start` | `{conversation_id, provider, model, created: bool}` | first (a turn that fails during setup sends only `error`). A new conversation is created up front so the UI can navigate at once |
+| `start` | `{conversation_id, provider, model, created: bool, retry_message_id}` | first (a turn that fails during setup sends only `error`). A new conversation is created up front so the UI can navigate at once |
 | `thinking` | `{step: int, delta: str}` | reasoning tokens. `step` increases each time a new thinking block starts (one per LLM call that reasons) |
 | `tool_start` | `{id, tool, input, step}` | the model asked for a tool; `id` = tool call id |
 | `tool_end` | `{id, tool, status: "completed"\|"failed", duration_ms, error, summary, retrieved_chunks}` | tool finished |
@@ -37,6 +37,10 @@ TraceItem = { type: "thinking", step: int, text: str, duration_ms: int }
 ```
 
 `trace` is the ordered timeline of the turn. It is persisted in the assistant message `meta.trace`; `meta.stopped` marks a stopped turn.
+
+## Chat titles
+
+There is no title event. After the first answer of a chat, a background task renames it ([pipeline](pipeline.md#step-14-naming-the-chat-agentstitlespy)). The UI reloads the chat list 3 s and 10 s after `done` to pick it up.
 
 ## Thinking sources
 
