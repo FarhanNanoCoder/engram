@@ -79,6 +79,8 @@ The model decides which tool to call, reads what comes back, and may search agai
 rounds by default. Citations come only from retrieved chunks, never from text the model made up, and
 markers that point to nothing are removed. The full story is in [the pipeline guide](docs/pipeline.md).
 
+Want to see it move? `make sim` opens a scripted [architecture simulation](architecture-simulation/README.md), no models needed.
+
 ## Quick start
 
 ### You need

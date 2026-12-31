@@ -10,6 +10,8 @@ Contents: [big picture](#1-the-big-picture) · [words](#2-words-used-here) ·
 [worked example](#worked-example-1-search-then-a-follow-up) ·
 [MCP example](#worked-example-2-an-mcp-tool) · [failures](#failure-paths) · [cheat sheet](#cheat-sheet)
 
+To watch these steps animated, run `make sim` ([architecture-simulation](../architecture-simulation/README.md)).
+
 Paths are relative to `backend/app/` unless they start with `frontend/`.
 
 ---
@@ -354,6 +356,8 @@ UI only offers a repository scope; `document_id` is for direct API callers.
 
 ### Step 6. Building the tool list (`tools/factory.py`, `tools/mcp_tool.py`)
 
+In the code this runs right after step 2: the agent loop is built with its tools before the conversation and history are loaded. It is described here because it is easier to follow after the prompt; the order does not change the result.
+
 ```
  earlier: you add a server --> connect --> tools/list --> saved in mcp_servers.tools
                                                                |
@@ -396,7 +400,7 @@ history goes first, then the largest tool results are shortened. The system prom
 are never cut.
 
 The model decides what to do. The backend runs the loop, so it can bound it and record every step.
-One "iteration" is one LLM call. The forced last call makes at most 6.
+One "iteration" is one LLM call: up to 5 with tools, then a forced final answer without tools that is retried once if it comes back empty, so at most 7 calls per turn.
 
 The model can ask for several tools in one reply. They run one after another. Each result goes back as
 a `ToolMessage`, matched to its request. A failing tool does not fail the chat: the model receives

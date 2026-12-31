@@ -9,7 +9,7 @@ OLLAMA_URL := http://localhost:11434/api/version
 HOST_MEMORY_GB ?= $(shell (sysctl -n hw.memsize 2>/dev/null || awk '/MemTotal/ {print $$2 * 1024}' /proc/meminfo 2>/dev/null) | awk '{printf "%.1f", $$1 / 1073741824}')
 export HOST_MEMORY_GB
 
-.PHONY: help setup models ollama ollama-stop dev stop logs ps restart migrate seed eval test shell prod prod-down clean
+.PHONY: help setup models ollama ollama-stop dev stop logs ps restart migrate seed eval test shell sim prod prod-down clean
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -79,6 +79,9 @@ test: setup ## Run backend unit tests and frontend checks (in docker)
 
 shell: ## Open a shell in the backend container
 	$(COMPOSE) exec backend bash
+
+sim: ## Run the architecture simulation on :5174
+	$(MAKE) -C architecture-simulation dev
 
 prod: setup ## Run the production build (frontend on :3000)
 	$(PROD) up --build -d

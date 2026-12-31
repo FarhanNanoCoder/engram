@@ -20,4 +20,5 @@ __pycache__/
 
 node_modules/
 frontend/dist/
+architecture-simulation/dist/
 *.tsbuildinfo
