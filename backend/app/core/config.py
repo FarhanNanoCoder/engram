@@ -61,7 +61,19 @@ class Settings(BaseSettings):
     public_api_url: str = "http://localhost:8000"
     mcp_timeout_seconds: float = 30
     mcp_max_result_chars: int = 8000
-    memory_window_messages: int = 10
+    # hard cap on the verbatim tail; its real size is history_tail_ratio of the input budget
+    memory_window_messages: int = 40
+    history_tail_ratio: float = 0.3
+    # background model that writes the thread memory; the Settings page overrides it
+    memory_provider: ProviderId = "ollama"
+    memory_model: str = "qwen3:1.7b"
+    # smallest context for a local memory model; grows when the thread memory needs more
+    memory_num_ctx: int = 8192
+    memory_rebuild_every: int = 5
+    conversation_index_collection: str = "conversation_messages"
+    recall_top_k: int = 4
+    recall_score_threshold: float = 0.4
+    recall_min_chars: int = 20
     upload_dir: str = "/data/uploads"
     max_upload_mb: int = 20
     max_extracted_chars: int = 5_000_000

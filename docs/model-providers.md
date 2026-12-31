@@ -7,7 +7,7 @@ Engram runs chat against OpenAI-compatible endpoints, and embeddings through Oll
 | Chat | Ollama (local) `qwen3:30b-a3b` | OpenRouter: open-weight models, plus any model you add |
 | Embeddings | Ollama (local) `qwen3-embedding:0.6b`, 1024 dims | any OpenAI-compatible `/v1/embeddings` |
 
-A small local model, `TITLE_MODEL` (`qwen3:0.6b`), names new chats; `make models` pulls all three. Ollama runs natively on the host (Metal GPU); containers reach it at `http://host.docker.internal:11434`.
+Two small [background models](#background-models) name chats and write thread memory; `make models` pulls all four. Ollama runs natively on the host (Metal GPU); containers reach it at `http://host.docker.internal:11434`.
 
 ## Settings (`backend/.env`)
 
@@ -24,7 +24,10 @@ A small local model, `TITLE_MODEL` (`qwen3:0.6b`), names new chats; `make models
 | `EMBEDDING_PROVIDER` | `ollama` | `ollama` calls native `/api/embed`; `openai` calls `{EMBEDDING_BASE_URL}/embeddings` |
 | `EMBEDDING_BASE_URL` | `http://host.docker.internal:11434/v1` | a trailing `/v1` is dropped for the native call |
 | `EMBEDDING_NUM_CTX` | `2048` | Ollama context for the embedder; `/v1` ignores it and loads 32k (~5.7 GB vs ~1.1 GB) |
-| `TITLE_MODEL` | `qwen3:0.6b` | small local model that names a chat after its first answer (Ollama native `/api/chat`, 1k ctx, unloads after 30s); if missing or Ollama is down the truncated question stays |
+| `TITLE_MODEL` | `qwen3:0.6b` | default [title model](#background-models) |
+| `MEMORY_PROVIDER` | `ollama` | default provider of the memory model: `ollama` \| `openrouter` |
+| `MEMORY_MODEL` | `qwen3:1.7b` | default [memory model](#background-models) |
+| `MEMORY_NUM_CTX` | `8192` | smallest Ollama context for the memory model |
 | `OLLAMA_KEEP_ALIVE` | `2m` | idle models unload after this; `make ollama` passes it to `ollama serve` |
 | `EMBEDDING_API_KEY` | `ollama` | |
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | |
@@ -34,6 +37,39 @@ A small local model, `TITLE_MODEL` (`qwen3:0.6b`), names new chats; `make models
 | `COMPLETION_RESERVE_TOKENS` | `2048` | room kept free for the answer |
 
 See [architecture.md](architecture.md) for how providers fit into a chat turn.
+
+## Background models
+
+Two jobs run after an answer, each with its own model.
+
+| Job | Default | What it does |
+|---|---|---|
+| `title` | local `qwen3:0.6b` | names a chat after its first answer |
+| `memory` | local `qwen3:1.7b` | folds older messages into the [thread memory](pipeline.md#thread-memory) |
+
+Pick them on the Settings page (**Background models**), local or OpenRouter. The choice is stored in the
+`app_settings` table and overrides the env values.
+
+```
+GET | PUT /api/v1/settings/background-models
+{ "title":  {"provider": "ollama", "model": "qwen3:0.6b"},
+  "memory": {"provider": "ollama", "model": "qwen3:1.7b"} }
+```
+
+Saving an OpenRouter choice without a key is a 422. An empty `model` turns that model off (memory then
+keeps only the values the code check finds).
+
+**Local or OpenRouter.** Local keeps your chat on your machine and costs nothing. With OpenRouter, the
+memory model receives your older messages and the title model your first question and answer, and paid
+models bill for it. It needs no RAM, and a larger model writes better memory.
+
+**RAM.** Both local calls use Ollama's native `/api/chat` with a small context and `keep_alive: 30s`, so
+the models unload soon after the job. Titles use `num_ctx` 1024. Memory uses at least `MEMORY_NUM_CTX`
+(8192) and grows in steps of 4096, up to 32768, when the stored memory gets large. While it runs, the
+memory model sits in memory next to the chat model; on a tight machine, choose OpenRouter for it.
+
+If a model is missing or unreachable, chat is not affected: the title stays as your truncated question,
+and the memory keeps its old content.
 
 ## API
 

@@ -7,7 +7,7 @@ export const NODES: Record<NodeId, { x: number; y: number; label: string; sub: s
   agent: { x: 490, y: 200, label: 'Agent loop', sub: 'max 5 calls', icon: Bot },
   llm: { x: 730, y: 50, label: 'LLM', sub: 'Ollama / OpenRouter', icon: Sparkles },
   embedder: { x: 730, y: 145, label: 'Embedder', sub: 'Ollama', icon: Cpu },
-  qdrant: { x: 730, y: 255, label: 'Qdrant', sub: 'vectors + text', icon: Boxes },
+  qdrant: { x: 730, y: 255, label: 'Qdrant', sub: 'vectors, chunk text', icon: Boxes },
   mcp: { x: 730, y: 365, label: 'MCP server', sub: 'remote tools', icon: Plug },
   postgres: { x: 270, y: 365, label: 'Postgres', sub: 'facts, chats, jobs', icon: Database },
   worker: { x: 490, y: 365, label: 'Worker', sub: 'ingestion', icon: Wrench },

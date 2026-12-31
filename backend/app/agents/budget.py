@@ -3,11 +3,17 @@ import re
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.agents.context_usage import measure
+from app.core.config import settings
 from app.core.tokens import count_tokens
 
 TRUNCATED = "\n[truncated to fit the context window]"
 # keep the closing tag, it marks where untrusted data ends
 CLOSING_TAG = re.compile(r"\n</(?:source|tool_output)>\Z")
+
+
+def input_budget(context_window: int | None) -> int:
+    window = context_window or settings.context_default_tokens
+    return max(window - settings.completion_reserve_tokens, window // 2)
 
 
 def _truncate(text: str, max_tokens: int) -> str:

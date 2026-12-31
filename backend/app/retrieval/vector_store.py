@@ -59,7 +59,7 @@ class VectorStore(Protocol):
 
 
 @contextmanager
-def _upstream_errors() -> Iterator[None]:
+def upstream_errors() -> Iterator[None]:
     try:
         yield
     except ApiException as exc:
@@ -82,17 +82,22 @@ def _filter(filters: dict[str, str] | None) -> models.Filter | None:
     return models.Filter(must=conditions) if conditions else None
 
 
+@lru_cache
+def get_qdrant_client() -> AsyncQdrantClient:
+    api_key = settings.qdrant_api_key
+    return AsyncQdrantClient(
+        url=settings.qdrant_url,
+        api_key=(api_key.get_secret_value() or None) if api_key else None,
+    )
+
+
 class QdrantVectorStore:
     def __init__(self, client: AsyncQdrantClient | None = None) -> None:
-        api_key = settings.qdrant_api_key
-        self._client = client or AsyncQdrantClient(
-            url=settings.qdrant_url,
-            api_key=(api_key.get_secret_value() or None) if api_key else None,
-        )
+        self._client = client or get_qdrant_client()
         self._collection = settings.qdrant_collection
 
     async def ensure_collection(self, strict: bool = False) -> None:
-        with _upstream_errors():
+        with upstream_errors():
             if await self._client.collection_exists(self._collection):
                 await self._check_dimensions(strict)
             else:
@@ -147,7 +152,7 @@ class QdrantVectorStore:
             raise UpstreamError(message)
 
     async def upsert(self, points: list[VectorPoint]) -> None:
-        with _upstream_errors():
+        with upstream_errors():
             for start in range(0, len(points), BATCH_SIZE):
                 await self._client.upsert(
                     self._collection,
@@ -161,7 +166,7 @@ class QdrantVectorStore:
         selector = _filter({"document_id": str(document_id)})
         if keep:
             selector.must_not = [models.HasIdCondition(has_id=list(keep))]
-        with _upstream_errors():
+        with upstream_errors():
             await self._client.delete(
                 self._collection, points_selector=models.FilterSelector(filter=selector)
             )
@@ -175,7 +180,7 @@ class QdrantVectorStore:
     ) -> list[VectorHit]:
         # vectors from another model are not comparable with the query vector
         filters = {**(filters or {}), "embedding_model": settings.embedding_model}
-        with _upstream_errors():
+        with upstream_errors():
             response = await self._client.query_points(
                 self._collection,
                 query=vector,
@@ -188,7 +193,7 @@ class QdrantVectorStore:
 
     async def list_document_chunks(self, document_id: UUID) -> list[dict]:
         payloads, offset = [], None
-        with _upstream_errors():
+        with upstream_errors():
             while True:
                 records, offset = await self._client.scroll(
                     self._collection,

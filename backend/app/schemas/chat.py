@@ -82,6 +82,8 @@ TraceItem = ThinkingTrace | ToolTrace
 class ContextBreakdown(BaseModel):
     system: int = 0
     tool_definitions: int = 0
+    memory: int = 0
+    recalled: int = 0
     history: int = 0
     user_message: int = 0
     tool_calls: int = 0
@@ -100,6 +102,8 @@ class ContextUsage(BaseModel):
     history_messages_included: int
     history_messages_total: int
     memory_window: int
+    memory_version: int | None = None
+    recalled_messages: int = 0
     retrieved_chunks: int
     estimated: bool = True
 

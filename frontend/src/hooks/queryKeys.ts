@@ -10,4 +10,6 @@ export const queryKeys = {
   ollamaInspect: ['ollama-inspect'] as const,
   providerCredentials: ['provider-credentials'] as const,
   mcpServers: ['mcp-servers'] as const,
+  backgroundModels: ['background-models'] as const,
+  memory: (conversationId: string) => ['memory', conversationId] as const,
 };

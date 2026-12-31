@@ -41,14 +41,13 @@ async def test_history_drops_old_citation_numbers(monkeypatch):
         def __init__(self, _):
             pass
 
-        async def list_for_conversation(self, conversation_id, limit):
+        async def list_for_conversation(self, conversation_id):
             return [
                 SimpleNamespace(role="user", content="what is [1]?"),
                 SimpleNamespace(role="assistant", content="Tokens expire [1], see items[0]."),
             ]
 
-    monkeypatch.setattr(memory, "MessageRepository", Messages)
-    history = await memory.load_history(None, None)
+    history = memory.as_history(await Messages(None).list_for_conversation(None))
     assert [m.content for m in history] == ["what is [1]?", "Tokens expire, see items[0]."]
 
 

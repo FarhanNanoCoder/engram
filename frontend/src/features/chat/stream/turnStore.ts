@@ -153,9 +153,13 @@ async function finish(entry: Entry) {
     void client.invalidateQueries({ queryKey: queryKeys.conversations });
   };
   refresh();
-  // A first answer gets its title from a small local model a moment later.
-  if (!entry.turn.baseCount && !entry.turn.request.retry_message_id) {
-    for (const delay of [3000, 10000]) setTimeout(refresh, delay);
+  // A first answer gets its title from a small model a moment later, and thread memory is updated after any turn.
+  const first = !entry.turn.baseCount && !entry.turn.request.retry_message_id;
+  for (const delay of [3000, 10000]) {
+    setTimeout(() => {
+      if (first) refresh();
+      void client.invalidateQueries({ queryKey: queryKeys.memory(entry.turn.conversationId!) });
+    }, delay);
   }
 }
 

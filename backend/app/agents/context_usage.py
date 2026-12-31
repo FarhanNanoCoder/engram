@@ -18,7 +18,9 @@ def measure(messages: list[BaseMessage], tools: list[dict] | None = None) -> Con
     breakdown = ContextBreakdown(tool_definitions=count_tokens(json.dumps(tools)) if tools else 0)
     for message in messages:
         text = message.text
-        if isinstance(message, SystemMessage):
+        if section := message.additional_kwargs.get("section"):  # "memory" | "recalled"
+            setattr(breakdown, section, getattr(breakdown, section) + count_tokens(text))
+        elif isinstance(message, SystemMessage):
             breakdown.system += count_tokens(text)
         elif isinstance(message, ToolMessage):
             breakdown.tool_results += count_tokens(text)
@@ -51,6 +53,8 @@ def summarize(
     history_total: int,
     memory_window: int,
     retrieved_chunks: int,
+    memory_version: int | None = None,
+    recalled_messages: int = 0,
 ) -> ContextUsage:
     breakdown = breakdown.model_copy(update={"completion": count_tokens(answer)})
     return ContextUsage(
@@ -61,4 +65,6 @@ def summarize(
         history_messages_total=history_total,
         memory_window=memory_window,
         retrieved_chunks=retrieved_chunks,
+        memory_version=memory_version,
+        recalled_messages=recalled_messages,
     )

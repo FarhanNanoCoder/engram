@@ -4,17 +4,22 @@ from fastapi import APIRouter, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import SessionDep, UserIdDep
-from app.core.exceptions import NotFoundError
-from app.db.models import Conversation
+from app.core.exceptions import ConflictError, NotFoundError
+from app.db.models import Conversation, ConversationMemory
 from app.db.repositories import (
+    ConversationMemoryRepository,
     ConversationRepository,
     MessageRepository,
     ToolExecutionRepository,
 )
+from app.retrieval import conversation_index
 from app.schemas.conversations import (
     ConversationCreate,
     ConversationDetail,
     ConversationOut,
+    MemoryFact,
+    MemoryOut,
+    MemoryUpdate,
     MessageOut,
     ToolExecutionOut,
 )
@@ -60,3 +65,52 @@ async def delete_conversation(conversation_id: UUID, session: SessionDep) -> Non
     conversation = await _get_or_404(session, conversation_id)
     await ConversationRepository(session).delete(conversation)
     await session.commit()
+    await conversation_index.delete_conversation(conversation_id)
+
+
+def _memory_out(memory: ConversationMemory) -> MemoryOut:
+    # stored text is not held to the PUT limits
+    return MemoryOut.model_construct(
+        summary=memory.summary,
+        facts=[
+            MemoryFact.model_construct(
+                text=fact["text"],
+                source_message_id=UUID(source) if (source := fact["source_message_id"]) else None,
+            )
+            for fact in memory.facts
+        ],
+        decisions=memory.decisions,
+        open=memory.open_items,
+        covers_until_message_id=memory.covers_until_message_id,
+        version=memory.version,
+        model=memory.model,
+        edited_by_user=memory.edited_by_user,
+        updated_at=memory.updated_at,
+    )
+
+
+@router.get("/{conversation_id}/memory", response_model=MemoryOut)
+async def get_memory(conversation_id: UUID, session: SessionDep):
+    memory = await ConversationMemoryRepository(session).get(conversation_id)
+    if memory is None:
+        raise NotFoundError("This conversation has no memory yet")
+    return _memory_out(memory)
+
+
+@router.put("/{conversation_id}/memory", response_model=MemoryOut)
+async def save_memory(conversation_id: UUID, body: MemoryUpdate, session: SessionDep):
+    # same lock as the background update, so the two cannot overwrite each other
+    if await ConversationRepository(session).get(conversation_id, lock=True) is None:
+        raise NotFoundError("Conversation not found")
+    repository = ConversationMemoryRepository(session)
+    memory = await repository.get(conversation_id)
+    if body.version is not None and body.version != (memory.version if memory else 0):
+        raise ConflictError("Memory changed while you were editing — reload")
+    memory = memory or await repository.create(conversation_id)
+    memory.summary = body.summary
+    memory.facts = [fact.model_dump(mode="json") for fact in body.facts]
+    memory.decisions, memory.open_items = body.decisions, body.open
+    memory.version += 1
+    memory.edited_by_user = True
+    await session.commit()
+    return _memory_out(memory)

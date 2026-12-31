@@ -27,12 +27,13 @@ def registry(retrieval):
     return build_registry(None, retrieval, None)
 
 
-def test_definitions_expose_the_four_tools(registry):
+def test_definitions_expose_the_built_in_tools(registry):
     assert [d["function"]["name"] for d in registry.definitions()] == [
         "search_documentation",
         "search_repository",
         "summarize_document",
         "analyze_code",
+        "search_conversation",
     ]
 
 

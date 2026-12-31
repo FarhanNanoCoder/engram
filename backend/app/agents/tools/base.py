@@ -21,6 +21,7 @@ class ToolArgs(BaseModel):
 class ToolContext:
     repository_id: UUID | None = None
     document_id: UUID | None = None
+    conversation_id: UUID | None = None
     usage: TokenUsage = field(default_factory=TokenUsage)
     retrieval_ms: float = 0.0
     # searches already run this turn

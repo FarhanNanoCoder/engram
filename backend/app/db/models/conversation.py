@@ -3,6 +3,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, Index, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.base import Base, TimestampMixin, UUIDMixin
@@ -58,3 +59,21 @@ class ToolExecution(UUIDMixin, Base):
     error: Mapped[str | None] = mapped_column(Text)
     duration_ms: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(server_default=func.clock_timestamp())
+
+
+class ConversationMemory(Base):
+    __tablename__ = "conversation_memory"
+
+    conversation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    summary: Mapped[str] = mapped_column(Text, default="")
+    # [{"text": str, "source_message_id": str | None}]
+    facts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    decisions: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    open_items: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    covers_until_message_id: Mapped[UUID | None]
+    version: Mapped[int] = mapped_column(default=0)
+    model: Mapped[str] = mapped_column(String(200), default="")
+    edited_by_user: Mapped[bool] = mapped_column(default=False)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())

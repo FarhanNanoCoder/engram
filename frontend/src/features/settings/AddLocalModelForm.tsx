@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { LabeledInput } from '@/components/LabeledInput';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -16,9 +17,20 @@ export function AddLocalModelForm() {
   const valid = typed.length <= 200 && NAME.test(typed);
   const inspect = useOllamaInspect(valid && settled === typed ? typed : null);
   const checking = valid && (settled !== typed || inspect.isLoading);
+  const root = useRef<HTMLDivElement>(null);
+  const location = useLocation();
+
+  // Another settings card can ask for a model to be filled in here.
+  useEffect(() => {
+    const { addModel } = (location.state ?? {}) as { addModel?: string };
+    if (!addModel) return;
+    setName(addModel);
+    root.current?.querySelector('input')?.focus({ preventScroll: true });
+    root.current?.scrollIntoView({ block: 'center' });
+  }, [location]);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={root} className="flex flex-col gap-3">
       <LabeledInput
         label="Add a local model"
         className="[&_input]:font-mono"

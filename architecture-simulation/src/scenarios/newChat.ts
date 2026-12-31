@@ -66,9 +66,9 @@ export const newChat: Scenario = {
       title: 'Build the tool list',
       active: ['api', 'postgres'],
       packet: { from: 'api', to: 'postgres', label: 'read mcp_servers' },
-      explain: 'Four built-in tools plus the tools of any connected MCP server, read from the cached list in Postgres. No network call to MCP servers happens here. This example has none.',
+      explain: 'Five built-in tools plus the tools of any connected MCP server, read from the cached list in Postgres. No network call to MCP servers happens here. This example has none.',
       payload: [{ title: 'Offered tools', body: TOOLS.join('\n') }],
-      context: { tool_definitions: 537 },
+      context: { tool_definitions: 697 },
     },
     {
       id: 'prompt',
@@ -86,7 +86,7 @@ export const newChat: Scenario = {
         },
         { title: 'tools (first of 4)', body: searchTool },
       ],
-      context: { system: 256, user_message: 7 },
+      context: { system: 318, user_message: 7 },
     },
     {
       id: 'start',
@@ -186,7 +186,7 @@ export const newChat: Scenario = {
       title: 'Clean the answer and measure context',
       active: ['api'],
       explain: 'Thinking tags are stripped and any [n] that points to no source is removed. The source list is built by the backend from search results, so a source is never invented. Token counts are tiktoken estimates of the largest call, plus the answer.',
-      payload: [{ title: 'Context usage', body: contextUsage(1392, 32768, 0, 0, 5) }],
+      payload: [{ title: 'Context usage', body: contextUsage(1614, 32768, 0, 0, 5) }],
       context: { completion: 72 },
       chat: [{ k: 'sources', items: AUTH_HITS }],
     },
@@ -247,7 +247,7 @@ COMMIT;`,
       packet: { from: 'api', to: 'browser', label: 'event: done' },
       explain: 'done carries the cleaned answer, sources and metadata. The browser swaps it in for the streamed text and the [n] markers turn into buttons.',
       payload: [
-        { title: 'SSE', body: sse('done', { response: { conversation_id: C, message_id: 'm2…', answer: A1 + A2, sources: '[5]', tool_executions: '[1]', metadata: metadata({ context: contextUsage(1392, 32768, 0, 0, 5) }), trace, stopped: false } }) },
+        { title: 'SSE', body: sse('done', { response: { conversation_id: C, message_id: 'm2…', answer: A1 + A2, sources: '[5]', tool_executions: '[1]', metadata: metadata({ context: contextUsage(1614, 32768, 0, 0, 5) }), trace, stopped: false } }) },
       ],
       chat: [
         { k: 'final', text: A1 + A2 },

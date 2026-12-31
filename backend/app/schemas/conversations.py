@@ -1,8 +1,15 @@
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 from app.core.text import strip_nul
 
@@ -49,3 +56,33 @@ class ToolExecutionOut(BaseModel):
 class ConversationDetail(ConversationOut):
     messages: list[MessageOut]
     tool_executions: list[ToolExecutionOut]
+
+
+MemoryText = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=4000), BeforeValidator(strip_nul)
+]
+
+
+class MemoryFact(BaseModel):
+    text: MemoryText
+    source_message_id: UUID | None = None
+
+
+class MemoryIn(BaseModel):
+    summary: Annotated[str, StringConstraints(max_length=10000), BeforeValidator(strip_nul)]
+    facts: list[MemoryFact] = Field(max_length=2000)
+    decisions: list[MemoryText] = Field(max_length=500)
+    open: list[MemoryText] = Field(max_length=500)
+
+
+class MemoryUpdate(MemoryIn):
+    # the version being edited; a mismatch is a conflict
+    version: int | None = None
+
+
+class MemoryOut(MemoryIn):
+    covers_until_message_id: UUID | None
+    version: int
+    model: str
+    edited_by_user: bool
+    updated_at: datetime

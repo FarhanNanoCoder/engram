@@ -6,6 +6,7 @@ Enter and reading the answer. For the component-by-component reference, see
 
 Contents: [big picture](#1-the-big-picture) · [words](#2-words-used-here) ·
 [ingestion](#part-a-how-knowledge-gets-in) · [one chat message](#part-b-one-chat-message-end-to-end) ·
+[thread memory](#thread-memory) ·
 [MCP sign-in](#part-c-signing-in-to-an-mcp-server-oauth) ·
 [worked example](#worked-example-1-search-then-a-follow-up) ·
 [MCP example](#worked-example-2-an-mcp-tool) · [failures](#failure-paths) · [cheat sheet](#cheat-sheet)
@@ -39,7 +40,8 @@ Paths are relative to `backend/app/` unless they start with `frontend/`.
 ```
 
 The two paths share only two things: Qdrant and the embedding model. PostgreSQL holds the facts
-around them (documents, jobs, chats). It does not hold chunk text.
+around them (documents, jobs, chats). It does not hold chunk text. Long chats use the same two things
+for [recall](#thread-memory), in a separate collection that holds no text.
 
 **Why the same embedding model on both sides?** A model turns text into a list of numbers in its own
 private "map". Texts with similar meaning land close together on that map. Another model draws a
@@ -222,7 +224,8 @@ The turn has three phases. Only the first and last touch the database for long e
     |                  |  === PHASE 1: prepare (short sessions) ===     |                |
     |                  | 2 provider, model, key, context window         |                |
     |                  |- 3 exists? --->|  (new chat: create it)        |                |
-    |                  |- 4 history --->|               |               |                |
+    |                  |- 4 history, memory >|          |               |                |
+    |                  |- 4 recall older messages (vector search) ----->|                |
     |                  | 5 build the prompt             |               |                |
     |                  |- 6 MCP list -->|               |               |                |
     |<= start =========|                |               |               |                |
@@ -246,7 +249,8 @@ The turn has three phases. Only the first and last touch the database for long e
     |                  |- 11 lock, save>|               |               |                |
     |<= 12 done =======|                |               |               |                |
     |- 13 GET /conversations/{id} ----->|               |               |                |
-    |                  | 14 first answer only: name the chat (background, small model)   |
+    |                  | 14 in the background: name the chat (first answer only),        |
+    |                  |    then fold messages that left the tail into thread memory     |
 ```
 
 Numbers match the steps below. `<=` is an event on the open response (Server-Sent Events). Step 13
@@ -304,34 +308,56 @@ If the turn then fails, the empty chat is deleted. `POST /chat` creates it at st
 
 ### Step 4. Memory (`agents/memory.py`)
 
-The model remembers nothing between calls. Engram re-sends recent messages each time.
+The model remembers nothing between calls, so Engram re-sends the past: recent messages word for word,
+and older ones as a short memory plus a few quotes.
 
 ```
- all saved messages:   m1  m2  m3  m4  m5  m6  m7  m8  m9  m10  m11  m12
-                               |<------------- last 10 --------------->|
-                               these are sent              (MEMORY_WINDOW_MESSAGES)
+ all saved messages:   m1  m2  m3 ......... m16 | m17  m18 | m19 ......... m24
+                       |<-- in thread memory -->| |pending| |<---- tail ----->|
+                            found by recall        verbatim      verbatim
 ```
 
-Only the newest `MEMORY_WINDOW_MESSAGES` (10) messages go in, oldest first. It is a count of messages,
-not tokens. Only the text of earlier questions and answers is included: no old chunks, tool calls or
-sources. Old `[n]` markers are removed too, since they pointed at an earlier turn's sources. So a
-follow-up usually needs a fresh search.
+- **Tail.** The newest whole messages that fit in `HISTORY_TAIL_RATIO` (0.3) of the input budget
+  (context window minus `COMPLETION_RESERVE_TOKENS`, at least half the window). At most
+  `MEMORY_WINDOW_MESSAGES` (40), and always at least the last exchange. With a 32768 window the tail gets
+  about 9200 tokens.
+- **Pending.** Messages that left the tail but are not in the memory yet (the background update is still
+  running, or failed) stay verbatim too. Nothing is missing in between. A long chat with no memory yet
+  therefore sends everything, and the token budget trims the oldest.
+- **Thread memory.** One block with the summary, decisions, open items and facts. It gets at most 20% of
+  the input budget; when it is bigger, the oldest facts are left out and the block says so. Only facts are
+  trimmed: the summary, decisions and open items always go in.
+- **Recall.** If there are messages older than what is sent verbatim, the question is embedded and the
+  best `RECALL_TOP_K` (4) of them (score at least 0.4) are quoted, up to 1500 characters each, oldest
+  first. If recall fails or takes over 10 s, the turn goes on without it.
 
-A retry (below) takes its history from before the question being re-asked.
+Only the text of earlier questions and answers is re-sent: no old chunks, tool calls or sources. Old
+`[n]` markers are removed, since they pointed at an earlier turn's sources. So a follow-up usually needs
+a fresh search.
+
+A retry (below) takes its history from before the question being re-asked. It drops the memory if the
+memory already covers anything after that point.
+
+How the memory gets written is in [Thread memory](#thread-memory).
 
 ### Step 5. Prompt assembly: exactly what the model sees
 
 ```
  +----------------------------------------------------------------------------------------+
+ | tools       JSON definitions: 5 built-in + MCP tools (sent beside the messages)        |
+ +----------------------------------------------------------------------------------------+
  | 1. system   SYSTEM_PROMPT  (agents/prompts.py)                                         |
  |             + scope note   only if repository_id or document_id was sent               |
  |             + /no_think    only for Ollama when OLLAMA_THINK=false                     |
- | 2. history  up to 10 earlier user / assistant messages                                 |
- | 3. user     your question                                                              |
- +----------------------------------------------------------------------------------------+
- | tools       JSON definitions: 4 built-in + MCP tools (sent beside the messages)        |
+ | 2. system   thread memory        only when the chat has one                            |
+ | 3. system   recalled messages    only when something older matches the question        |
+ | 4. history  pending messages     left the tail, not yet in memory                      |
+ | 5. history  tail                 the newest user / assistant messages                  |
+ | 6. user     your question                                                              |
  +----------------------------------------------------------------------------------------+
 ```
+
+The parts that change least come first, so a model server can reuse its prompt cache.
 
 The tool definitions are not messages, but they use context window space all the same.
 
@@ -347,6 +373,7 @@ Abbreviated, for a follow-up question:
          search_repository(repository_id, query)
          summarize_document(document_id)
          analyze_code(code, question)
+         search_conversation(query, limit?)
          mcp_calc_add(a, b)                       <- only if such a server is connected
 ```
 
@@ -396,8 +423,8 @@ connect it. See [mcp.md](mcp.md).
 
 **Fit to budget** happens before every call (`agents/budget.py`). The budget is the context window minus
 `COMPLETION_RESERVE_TOKENS` (2048), and at least half the window. If the input is too big, the oldest
-history goes first, then the largest tool results are shortened. The system prompt and your question
-are never cut.
+history (pending, then tail) goes first, then the largest tool results are shortened. The system
+messages (prompt, memory, recalled) and your question are never cut.
 
 The model decides what to do. The backend runs the loop, so it can bound it and record every step.
 One "iteration" is one LLM call: up to 5 with tools, then a forced final answer without tools that is retried once if it comes back empty, so at most 7 calls per turn.
@@ -482,8 +509,9 @@ The model picks a tool from its description and the system prompt. No code route
 | `search_repository` | code inside one repository (needs `repository_id`) | `<source>` blocks | yes |
 | `summarize_document` | "give me an overview of X" (needs `document_id`) | summary, key concepts, decisions | no |
 | `analyze_code` | "explain this snippet" it already has | explanation, dependencies, notes | no |
+| `search_conversation` | an exact detail from earlier in this chat that is not shown | excerpts of up to 10 messages | no |
 
-The last two make an extra LLM call with the same model (`agents/chains/`). `summarize_document` reads
+`summarize_document` and `analyze_code` make an extra LLM call with the same model (`agents/chains/`). `summarize_document` reads
 the document's chunks in order until `CONTEXT_TOKEN_BUDGET` (6000) is used. `source_type` must be one of
 `pdf`, `markdown`, `text`, `code`, `github`.
 
@@ -569,7 +597,7 @@ escaped because it is untrusted. It cannot be cited.
 
 ### Step 9. The model reads the results and decides again
 
-It now sees: system, history, your question, its own tool request, and the tool result. It either
+It now sees: system, memory, recalled messages, history, your question, its own tool request, and the tool result. It either
 writes the answer or asks for another tool (for example a second search with better words).
 
 ### Step 10. Curating the answer
@@ -600,16 +628,18 @@ is built by the backend from retrieval results, so a source is never made up. Tw
  before every LLM call:  trim to budget, count each part that is sent, remember the LARGEST call
  after the loop:         add the answer as "completion"
 
- |system|tool_definitions|history|user_message|tool_calls|tool_results|completion|   free    |
- |<------------------------------- used_tokens ------------------------------->|
- |<------------------------------------ context_window ------------------------------------->|
+ |system|tool_definitions|memory|recalled|history|user_message|tool_calls|tool_results|completion| free |
+ |<------------------------------------- used_tokens ------------------------------------------->|
+ |<------------------------------------------ context_window ------------------------------------------>|
 ```
 
 | Segment | Contains |
 |---|---|
 | `system` | system prompt, scope note, `/no_think`, the "answer now" nudge |
 | `tool_definitions` | schemas of all offered tools, MCP included |
-| `history` | earlier messages that were actually sent |
+| `memory` | the thread memory block |
+| `recalled` | the quoted older messages |
+| `history` | earlier messages sent verbatim (pending and tail) |
 | `user_message` | this question |
 | `tool_calls` | the model's tool requests |
 | `tool_results` | chunks, summaries, MCP output |
@@ -617,7 +647,7 @@ is built by the backend from retrieval results, so a source is never made up. Tw
 
 Counts are estimates made with `tiktoken` (`cl100k_base`), not your model's own tokenizer. The window
 size is `OLLAMA_CONTEXT_LENGTH` (32768) or the OpenRouter model's `context_length`. Calls made inside `summarize_document` and `analyze_code` are not in the
-breakdown. See [context utilization](architecture.md#12-context-utilization).
+breakdown. The usage also records `memory_version` and `recalled_messages`. See [context utilization](architecture.md#12-context-utilization).
 
 ### Step 11. Saving (`orchestrator.py`, `_persist`)
 
@@ -630,6 +660,7 @@ breakdown. See [context utilization](architecture.md#12-context-utilization).
  tool_executions    one row per tool run: name, input, output_summary, status, error, duration_ms
  conversations      updated_at (title if it had none)
                     ------------------------------------- one commit
+ after the commit:  title (first answer) and memory update, both in the background (step 14)
 ```
 
 `metadata` holds provider, model, timings (`latency_ms`, `llm_latency_ms`, `retrieval_latency_ms`),
@@ -650,7 +681,7 @@ On the new-chat screen it already moved you to the new thread at `start`.
  |                                   [ your question bubble ]  | Context        (panel)    |
  |                                                             |   used / window  percent  |
  | > thinking and tool steps (folds)      TraceTimeline        |   stacked bar + legend    |
- | answer text, [1] [2] are buttons       AnswerMarkdown       |   history: X of Y msgs    |
+ | answer text, [1] [2] are buttons       AnswerMarkdown       |   memory, X of Y msgs     |
  | [ long code block: Open ]              CodeBlock            |   latest turn             |
  | > Sources (folded, chips)              SourceList           |   thread totals           |
  | model  time  tokens  chunks  [retry][copy]                  |                           |
@@ -663,29 +694,144 @@ shows it in a right panel with Copy and Download. The panel can be dragged from 
 60% of the window and 900px (below 1400px wide it is a slide-over sheet).
 
 Clicking `[n]` opens that source card. Only plain text is turned into links, never code. The context panel reads `metadata.context` of the latest
-answer (`context/ContextPanel.tsx`) and adds up thread totals from all messages. Images in answers are
+answer (`context/ContextPanel.tsx`) and adds up thread totals from all messages. Its Memory section shows
+the memory version and how many messages were recalled, and **View memory** opens the thread memory to
+read or edit. Images in answers are
 shown as their alt text only, so an answer cannot leak data through an image URL.
 
-### Step 14. Naming the chat (`agents/titles.py`)
+### Step 14. Background tasks: title and memory
 
-This happens only after the first answer of a chat (not on retry or Stop). It runs as a background task,
-so `done` never waits for it.
+`done` never waits for these. Stopped turns schedule neither.
+
+**Title** (`agents/titles.py`), only after the first answer of a chat (not on retry):
 
 ```
  saved --> schedule_title
               |
               v
-           Ollama /api/chat   TITLE_MODEL (qwen3:0.6b), num_ctx 1024, keep_alive 30s
-              |               question (first 1000 chars) + answer (first 300 chars)
+           title model          default: local qwen3:0.6b (Ollama /api/chat, num_ctx 1024,
+              |                 keep_alive 30s); or an OpenRouter model
+              |                 question (first 1000 chars) + answer (first 300 chars)
               v
            "3 to 6 words" --> clean it --> replace the placeholder title (only if unchanged)
               |
-              +-- Ollama down, model missing, empty reply --> keep the truncated question
+              +-- model missing, unreachable, empty reply --> keep the truncated question
 
  browser: after done, reloads the chat list and the chat again at 3 s and 10 s
 ```
 
-It always uses local Ollama, even when the chat ran on OpenRouter.
+**Memory** (`agents/memory_update.py`), after every saved turn, retries included. It does nothing until
+messages have left the tail. See [Thread memory](#thread-memory).
+
+Which model does each job is set on the Settings page, under **Background models**
+([model-providers.md](model-providers.md#background-models)).
+
+---
+
+## Thread memory
+
+A long chat does not fit in the context window. Engram keeps every message, and sends the model a short
+form of the old ones.
+
+### What is stored where
+
+| Store | What | Role |
+|---|---|---|
+| Postgres `messages` | every message, in full | the source of truth |
+| Postgres `conversation_memory` | 1 row per chat: `summary`, `facts`, `decisions`, `open_items`, `covers_until_message_id`, `version`, `model`, `edited_by_user` | what the model is told every turn |
+| Qdrant `conversation_messages` | vectors of older messages; payload is ids, role, time, chunk number. **No text** | an index for finding old messages |
+
+A fact is `{text, source_message_id}`. Deleting a chat removes all three.
+
+### After the answer
+
+```
+ answer saved (done already sent)
+        |
+        v
+ older = messages before the tail
+ fresh = the part of `older` after covers_until       -- nothing fresh? stop
+        |
+        |  every 5th version (and never after a user edit): source = ALL older messages
+        v
+ index:  embed source messages --> upsert into Qdrant           (vector + ids only)
+        |                          under 20 characters: skipped
+        v
+ memory model:  previous memory + new messages --> JSON {summary, facts, decisions, open}
+        |       batches of about 4000 tokens, one call each
+        v
+ lock the chat, merge into the row as it is NOW
+        |
+        v
+ code check:  values in the fresh messages that the memory lost are appended, verbatim
+        |
+        v
+ conversation_memory: version + 1, covers_until = last fresh message
+```
+
+- **Incremental.** Normally only the new messages are folded into the previous memory. Every
+  `MEMORY_REBUILD_EVERY` (5) versions it reads the original messages again, so small losses do not pile up
+  and earlier indexing failures are repaired.
+- **Facts are append-only.** A fact is replaced only by a correction from the same message that keeps all
+  its values. Decisions accumulate. Open items are replaced by the model's current list.
+- **Names are kept.** The prompt tells the model to record people, roles, teams, project, service and
+  product names, and preferences.
+
+### The code check
+
+Small models drop details. So after the model, plain code pulls exact values out of the fresh messages:
+code spans, quoted strings, URLs, emails, file paths and anything with a digit. A value missing from the
+memory is appended as a fact, with the line it came from:
+
+```
+ message   user: "Deploy window is 02:00 UTC, ticket OPS-4471."
+ model     facts: "Deploy window is 02:00 UTC"                  <- ticket dropped
+ check     facts + "user: Deploy window is 02:00 UTC, ticket OPS-4471."
+```
+
+Code blocks in answers are skipped (they stay searchable in the index); what you pasted is checked.
+
+### Recall and `search_conversation`
+
+```
+ each turn:  question --> embed --> conversation_messages, this chat only, not the verbatim ones,
+                                    score >= 0.4, best 4 --> read the text from Postgres --> quote
+
+ on demand:  model calls search_conversation(query) --> same index, whole chat
+                                    --> "[msg 1a2b3c4d · user · 2026-12-30] ...excerpt..."
+```
+
+A long message is indexed in pieces of 3000 characters (at most 8, so text past about 22,000 characters
+is not searchable).
+
+### Viewing and editing
+
+`GET` and `PUT /api/v1/conversations/{id}/memory`. In the app: Context panel, **View memory**. Facts
+with a source link back to their message.
+
+- A save carries the `version` you were editing. If an update landed meanwhile, the answer is 409 and
+  nothing is overwritten.
+- After an edit the memory is `edited_by_user`: your text stays as written, new facts, decisions and open
+  items are only added, and there are no more rebuilds. That also means the summary no longer updates.
+
+### When something fails
+
+| Failure | Result |
+|---|---|
+| memory model missing, down, or bad JSON | old memory kept, the code check still appends values, version goes up. A later rebuild reads the originals again |
+| indexing fails | logged; the memory is still written. A rebuild indexes again |
+| the whole update fails (or the API restarts mid-way) | row unchanged, so those messages stay verbatim; the next turn's update retries |
+| recall fails or times out | the turn goes on without recalled messages |
+| Qdrant down when you delete a chat | the chat is deleted anyway; its vectors stay behind |
+
+The update holds a per-chat lock inside the API process, so it assumes one API process.
+
+### Storage size
+
+Each indexed message is one point (long ones up to 8). With 1024 dimensions, Qdrant keeps the original
+vector on disk (about 4 KB), an int8 copy (about 1 KB) used for searching, and a few hundred bytes of
+ids. That is about 1.5 KB of data that search reads and about 5.5 KB of disk per message. The text is
+stored once, in Postgres.
 
 ---
 
@@ -823,14 +969,14 @@ Sources 1 to 5 are listed; the answer cites 1 and 2. Context, measured on LLM ca
 
 | Segment | Tokens (approx.) |
 |---|---|
-| system | 256 |
-| tool_definitions | 537 |
+| system | 318 |
+| tool_definitions | 697 |
 | history | 0 |
 | user_message | 7 |
 | tool_calls | 14 |
 | tool_results (5 blocks) | 506 |
 | completion | 72 |
-| **used_tokens** | **1392** of 32768, about 4% |
+| **used_tokens** | **1614** of 32768, about 5% |
 
 ### Turn 2: "How long is it valid?"
 
@@ -859,14 +1005,14 @@ The word "it" means nothing on its own. The history is what saves us.
 
 | Segment | Tokens (approx.) | Change from turn 1 |
 |---|---|---|
-| system | 256 | same |
-| tool_definitions | 537 | same |
+| system | 318 | same |
+| tool_definitions | 697 | same |
 | history | 75 | two earlier messages |
 | user_message | 6 | |
 | tool_calls | 12 | |
 | tool_results | 454 | only this turn's chunks |
 | completion | 18 | |
-| **used_tokens** | **1358** | history "2 of 2 messages" |
+| **used_tokens** | **1580** | history "2 of 2 messages" |
 
 ---
 
@@ -878,7 +1024,7 @@ Setup: you added a test server named `calc` that has one tool, `add(a, b)`. Its 
 Question: "Use the add tool to compute 17 + 25".
 
 ```
- load_mcp_tools: calc is enabled + connected --> mcp_calc_add joins the 4 built-ins
+ load_mcp_tools: calc is enabled + connected --> mcp_calc_add joins the 5 built-ins
       |
  LLM call 1 --> mcp_calc_add {"a": 17, "b": 25}
       |
@@ -893,8 +1039,8 @@ What differs from a search turn:
 
 - No embedding and no Qdrant. `retrieval_latency_ms` is 0 and there are no sources or `[n]`.
 - The timeline shows an `mcp_calc_add` step with an "MCP" badge, its input and duration.
-- Context grows a little in `tool_definitions` (about 610 with this tool instead of 537) and
-  `tool_results` is tiny (about 16). `used_tokens` is about 917.
+- Context grows a little in `tool_definitions` (about 770 with this tool instead of 697) and
+  `tool_results` is tiny (about 16). `used_tokens` is about 1139.
 
 ---
 
@@ -960,7 +1106,7 @@ in each answer's metadata, the step timeline and the logs (`make logs`).
 | Embed documents | `ingestion/embedding.py` | `EMBEDDING_MODEL`, `EMBEDDING_BATCH_SIZE` | seconds to minutes |
 | Upsert and prune | `ingestion/pipeline.py` | `QDRANT_COLLECTION` | under a second to seconds |
 | Provider and model | `agents/providers/catalog.py` | `LLM_PROVIDER`, `*_CHAT_MODEL` | milliseconds |
-| Memory | `agents/memory.py` | `MEMORY_WINDOW_MESSAGES` | milliseconds |
+| Memory and recall | `agents/memory.py` | `HISTORY_TAIL_RATIO`, `MEMORY_WINDOW_MESSAGES`, `RECALL_TOP_K`, `RECALL_SCORE_THRESHOLD` | milliseconds, plus one query embedding |
 | Tool list | `agents/tools/mcp_tool.py` | (database read) | milliseconds |
 | Token budget | `agents/budget.py` | `COMPLETION_RESERVE_TOKENS`, `CONTEXT_DEFAULT_TOKENS` | milliseconds |
 | Each LLM call | `agents/agent_loop.py` | `AGENT_MAX_ITERATIONS`, `LLM_TIMEOUT_SECONDS` | seconds to minutes |
@@ -968,7 +1114,9 @@ in each answer's metadata, the step timeline and the logs (`make logs`).
 | Build context | `retrieval/context.py` | `CONTEXT_TOKEN_BUDGET` | milliseconds |
 | MCP call | `mcp/client.py` | `MCP_TIMEOUT_SECONDS`, `MCP_MAX_RESULT_CHARS` | depends on the server |
 | MCP sign-in | `mcp/oauth.py` | `PUBLIC_API_URL` | as long as you take |
-| Chat title | `agents/titles.py` | `TITLE_MODEL` | after the answer, in the background |
+| Chat title | `agents/titles.py` | `TITLE_MODEL` or Settings | after the answer, in the background |
+| Memory update | `agents/memory_update.py` | `MEMORY_MODEL` or Settings, `MEMORY_NUM_CTX`, `MEMORY_REBUILD_EVERY` | after the answer, in the background |
+| Message index | `retrieval/conversation_index.py` | `CONVERSATION_INDEX_COLLECTION`, `RECALL_MIN_CHARS` | part of the memory update |
 | Summarize / analyze | `agents/chains/` | same model as the chat | one extra LLM call |
 | Stream events | `agents/events.py`, `think.py` | (none) | as the model writes |
 | Curate answer | `agents/citations.py`, `think.py` | (none) | milliseconds |

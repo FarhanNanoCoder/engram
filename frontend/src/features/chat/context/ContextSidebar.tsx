@@ -11,6 +11,7 @@ interface Props {
   onClose: () => void;
   messages: Pick<MessageOut, 'role' | 'meta'>[];
   contextLength: number | null;
+  conversationId?: string;
 }
 
 export function ContextSidebar({ id, open, onClose, ...panel }: Props) {

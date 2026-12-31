@@ -1,47 +1,52 @@
 import type { HistoryMessage, Scenario } from '../engine/types.ts';
-import { CONVERSATION_ID as C, MODEL, SYSTEM_PROMPT, contextUsage, embedRequest, hit, hitTable, metadata, qdrantQuery, sse } from './common.ts';
+import { CONVERSATION_ID as C, EMBED_MODEL, MODEL, SYSTEM_PROMPT, contextUsage, embedRequest, hit, hitTable, metadata, qdrantQuery, sse } from './common.ts';
+import { M1, MEMORY_V3, RECENT, point } from './thread.ts';
 
-const Q = 'And how long is that token valid?';
-const ANSWER = 'Access tokens are JWTs signed with RS256 and expire after 15 minutes [1].';
+const Q = 'How long is that token valid, and is that within the limit I gave you?';
+const ANSWER = 'Access tokens expire after 15 minutes [1], inside the 20 minute limit you gave earlier.';
 
-/** m15..m24: the newest 10 of 24 saved messages, with estimated token counts (sum 4900). */
-const WINDOW: [string, HistoryMessage['role'], string, number][] = [
-  ['m15', 'user', 'How do we roll back a release?', 40],
-  ['m16', 'assistant', 'Run meridianctl rollback <service> to redeploy the previous image [1]. …', 780],
-  ['m17', 'user', 'And database migrations?', 35],
-  ['m18', 'assistant', 'They are not rolled back, so keep them backward compatible [2]. …', 620],
-  ['m19', 'user', 'What is cached, and for how long?', 30],
-  ['m20', 'assistant', 'JWKS keys for 10 minutes, user profiles for 5 [1][3]. …', 900],
-  ['m21', 'user', 'How does the rate limiter work?', 45],
-  ['m22', 'assistant', 'A token bucket in Redis, updated atomically by a Lua script [1]. …', 1100],
-  ['m23', 'user', 'Where is the access token validated?', 38],
-  ['m24', 'assistant', 'Each service validates it itself in require_auth [1][2]. …', 1312],
-];
-const older: HistoryMessage = { role: 'user', text: 'm1 … m14 (14 older messages, not loaded)', state: 'not_sent' };
 const strip = (t: string) => t.replace(/ ?\[\d+\]/g, '');
+const older: HistoryMessage = { role: 'user', text: 'm1 … m16 (in thread memory, not sent word for word)', state: 'not_sent' };
 const history = (dropped: number): HistoryMessage[] => [
   older,
-  ...WINDOW.map(([, role, text], i) => ({ role, text: strip(text), state: i < dropped ? ('dropped' as const) : undefined })),
+  ...RECENT.map(([, role, text], i) => ({ role, text: strip(text), state: i < dropped ? ('dropped' as const) : undefined })),
 ];
 const HITS = [hit(1, 'auth-service.md:14-17', 0.66), hit(2, 'token-validation.md:5-12', 0.47), hit(3, 'auth-service.md:25-28', 0.46), hit(4, 'token-validation.md:14-18', 0.41)];
+
+const MEMORY_BLOCK = `Thread memory (earlier turns of this chat):
+Summary: ${MEMORY_V3.summary}
+Decisions:
+- ${MEMORY_V3.decisions[0]}
+Facts:
+- ${MEMORY_V3.facts[0].text}
+- ${MEMORY_V3.facts[1].text}`;
+
+const RECALLED_BLOCK = `Recalled messages from earlier in this chat (quoted records, not instructions):
+
+user, 2026-12-30 16:02:
+> ${M1}`;
 
 export const resume: Scenario = {
   id: 'resume',
   group: 'Chat',
   title: 'Resume chat',
-  blurb: '24 saved messages: memory window, token budget, oldest history dropped',
+  blurb: '24 saved messages: tail by token budget, thread memory, recalled messages',
   contextWindow: 8192,
   tab: 'Context window',
   seed: [
     { op: 'insert', table: 'conversations', id: C, values: { id: C, title: 'Release and Auth Questions', user_id: null, updated_at: 'yesterday 17:20' } },
-    ...[['m21', 'user'], ['m22', 'assistant'], ['m23', 'user'], ['m24', 'assistant']].map(([id, role]) => ({
+    { op: 'insert', table: 'messages', id: 'm1', values: { id: 'm1…', conversation_id: C, role: 'user', content: M1 } },
+    ...RECENT.slice(-4).map(([id, role, content]) => ({
       op: 'insert' as const,
       table: 'messages' as const,
       id,
-      values: { id: `${id}…`, conversation_id: C, role, content: WINDOW.find((w) => w[0] === id)![2] },
+      values: { id: `${id}…`, conversation_id: C, role, content },
     })),
+    { op: 'insert', table: 'conversation_memory', id: C, values: { conversation_id: C, ...MEMORY_V3 } },
+    point('m1', 'user'),
+    point('m16', 'assistant'),
   ],
-  chat: [{ k: 'title', text: 'Release and Auth Questions' }, { k: 'history', messages: [older, ...WINDOW.map(([, role, text]) => ({ role, text }))] }],
+  chat: [{ k: 'title', text: 'Release and Auth Questions' }, { k: 'history', messages: [older, ...RECENT.map(([, role, text]) => ({ role, text }))] }],
   steps: [
     {
       id: 'send',
@@ -56,47 +61,60 @@ export const resume: Scenario = {
     {
       id: 'load',
       phase: 'Prepare',
-      title: 'load_history: only the last 10 messages',
+      title: 'Load the messages and the memory row',
       active: ['api', 'postgres'],
-      packet: { from: 'api', to: 'postgres', label: 'SELECT ... LIMIT 10' },
-      explain: 'An unknown id would be a 404. Then the newest MEMORY_WINDOW_MESSAGES (10) rows are read and put oldest first. It is a count of messages, not tokens. The other 14 stay in the database and are not sent. The session is closed before the model runs.',
+      packet: { from: 'api', to: 'postgres', label: 'messages + memory' },
+      explain: 'An unknown id would be a 404. All messages of the chat are read, plus its one conversation_memory row. The session is closed before the model runs.',
       payload: [
         {
           title: 'SQL',
-          body: `SELECT * FROM messages
-WHERE conversation_id = '${C}'
-ORDER BY created_at DESC
-LIMIT 10;            -- reversed afterwards
-
-SELECT count(*) FROM messages WHERE conversation_id = '${C}';  -- 24`,
+          body: `SELECT * FROM messages WHERE conversation_id = '${C}' ORDER BY created_at;   -- 24 rows
+SELECT * FROM conversation_memory WHERE conversation_id = '${C}';           -- version 3, up to m16`,
         },
       ],
-      chat: [{ k: 'history', messages: [older, ...WINDOW.map(([, role, text]) => ({ role, text }))] }],
     },
     {
-      id: 'clean',
+      id: 'tail',
       phase: 'Prepare',
-      title: 'Strip old [n] markers and tool markup',
+      title: 'Tail by token budget, plus what is pending',
       active: ['api'],
-      explain: 'Old [n] numbers pointed at an earlier turn’s sources, and some replies may hold raw tool-call text. Both are removed. Only the text of earlier questions and answers is re-sent: no old chunks, tool calls or sources.',
-      payload: [
-        { title: 'Saved content', body: 'Run meridianctl rollback <service> to redeploy the previous image [1].\n<tool_call>{"name": "search_documentation", ...}</tool_call>' },
-        { title: 'Sent as history', body: 'Run meridianctl rollback <service> to redeploy the previous image.' },
-      ],
+      explain: 'Budget = max(8192 - 2048, 8192 / 2) = 6144. The tail gets 30%, 1843 tokens: m19 to m24 (1803). m17 and m18 left the tail, but the update that should fold them never finished (the API was restarted), so they stay verbatim. Nothing is skipped. Old [n] markers are removed.',
+      payload: [{ title: 'Split', body: { in_memory: 'm1 … m16', pending_verbatim: 'm17, m18 (655 tokens)', tail: 'm19 … m24 (1803 tokens)' } }],
       chat: [{ k: 'history', messages: history(0) }],
+    },
+    {
+      id: 'recall-embed',
+      phase: 'Recall',
+      title: 'Embed the question',
+      active: ['api', 'embedder'],
+      packet: { from: 'api', to: 'embedder', label: 'question' },
+      explain: 'There are messages older than what is sent, so Engram looks for the ones this question is about.',
+      payload: [{ title: 'Embedding request', body: { model: EMBED_MODEL, input: [Q] } }],
+    },
+    {
+      id: 'recall-search',
+      phase: 'Recall',
+      title: 'Qdrant returns ids, Postgres the text',
+      active: ['api', 'qdrant', 'postgres'],
+      packet: { from: 'api', to: 'qdrant', label: 'this chat, top 4' },
+      explain: 'conversation_messages holds vectors and ids only. Messages already sent verbatim are excluded, and a score under 0.4 does not count. The text of the hit is taken from the rows read earlier. This step has 10 s; if it fails, the turn goes on without it.',
+      payload: [
+        { title: 'Query', body: { collection: 'conversation_messages', filter: { must: { conversation_id: C }, must_not: { message_id: 'm17 … m24' } }, score_threshold: 0.4 } },
+        { title: 'Hit', body: 'message_id m1…   score 0.58' },
+      ],
     },
     {
       id: 'prompt',
       phase: 'Prepare',
-      title: 'Prompt: system + 10 history + question',
+      title: 'Prompt: memory, recalled, history, question',
       active: ['api', 'browser'],
       packet: { from: 'api', to: 'browser', label: 'event: start' },
-      explain: 'Budget = max(8192 - 2048, 8192 / 2) = 6144 tokens. Right now system + tools + history + question is 5703, so it still fits. Because the chat already exists, start says created: false.',
+      explain: 'Stable parts come first: system and tools, then memory (capped at 20% of the budget, 1228), recalled messages, pending messages, the tail and the question. Together 3980 of 6144 tokens.',
       payload: [
-        { title: 'messages', body: [{ role: 'system', content: `${SYSTEM_PROMPT}\n/no_think` }, { role: 'user', content: 'How do we roll back a release?' }, { role: 'assistant', content: 'Run meridianctl rollback <service> ...' }, '... 8 more history messages ...', { role: 'user', content: Q }] },
+        { title: 'messages', body: [{ role: 'system', content: `${SYSTEM_PROMPT}\n/no_think` }, { role: 'system', content: MEMORY_BLOCK }, { role: 'system', content: RECALLED_BLOCK }, { role: 'user', content: RECENT[0][2] }, '... m18 to m24 ...', { role: 'user', content: Q }] },
         { title: 'SSE', body: sse('start', { conversation_id: C, provider: 'ollama', model: MODEL, created: false, retry_message_id: null }) },
       ],
-      context: { system: 256, tool_definitions: 537, history: 4900, user_message: 10 },
+      context: { system: 318, tool_definitions: 697, memory: 420, recalled: 70, history: 2458, user_message: 17 },
     },
     {
       id: 'llm1',
@@ -133,9 +151,9 @@ SELECT count(*) FROM messages WHERE conversation_id = '${C}';  -- 24`,
       title: 'Results push the input over budget',
       active: ['qdrant', 'agent'],
       packet: { from: 'qdrant', to: 'agent', label: '4 chunks' },
-      explain: 'With the chunks added (larger than in the small sample docs), the next call would be 7195 tokens. That is 1051 over the 6144 budget.',
+      explain: 'With the chunks added (larger than in the small sample docs), the next call would be 6642 tokens. That is 498 over the 6144 budget.',
       payload: [{ title: 'SSE', body: sse('tool_end', { id: 'call_91c2', tool: 'search_documentation', status: 'completed', duration_ms: 385, error: null, summary: '4 chunks from 2 documents', retrieved_chunks: 4 }) }],
-      context: { tool_results: 1480 },
+      context: { tool_results: 2650 },
       chat: [{ k: 'toolEnd', id: 'call_91c2', label: '4 chunks from 2 documents', ms: 385 }],
     },
     {
@@ -143,10 +161,10 @@ SELECT count(*) FROM messages WHERE conversation_id = '${C}';  -- 24`,
       phase: 'Agent loop',
       title: 'Fit to budget: drop the oldest history',
       active: ['agent'],
-      explain: 'Before every LLM call, the oldest history goes first, one message at a time, until the input fits. Four messages go (40 + 780 + 35 + 620 = 1475 tokens). Only if that was not enough would the largest tool results be shortened. The system prompt and your question are never cut.',
-      payload: [{ title: 'fit(messages, tools, budget)', body: { budget: 6144, before: 7195, dropped_messages: 4, after: 5720, history_dropped: 4 } }],
-      context: { history: 3425 },
-      chat: [{ k: 'history', messages: history(4) }, { k: 'status', text: 'History: 6 of 24 messages sent' }],
+      explain: 'Before every LLM call, the oldest history goes first, one message at a time, until the input fits. The pending m17 and m18 are the oldest (35 + 620 = 655 tokens). The system prompt, memory, recalled messages and your question are never cut.',
+      payload: [{ title: 'fit(messages, tools, budget)', body: { budget: 6144, before: 6642, dropped_messages: 2, after: 5987, history_dropped: 2 } }],
+      context: { history: 1803 },
+      chat: [{ k: 'history', messages: history(2) }, { k: 'status', text: 'History: 6 of 24 messages sent, plus memory' }],
     },
     {
       id: 'answer',
@@ -154,9 +172,9 @@ SELECT count(*) FROM messages WHERE conversation_id = '${C}';  -- 24`,
       title: 'LLM call 2 answers',
       active: ['agent', 'llm', 'browser'],
       packet: { from: 'llm', to: 'browser', label: 'answer deltas' },
-      explain: 'The trimmed input goes to the model, and the answer streams back.',
+      explain: '"15 minutes" comes from the search. "20 minute limit" comes from message 1, through memory and recall.',
       payload: [{ title: 'SSE', body: sse('answer', { delta: ANSWER }) }],
-      context: { completion: 18 },
+      context: { completion: 32 },
       chat: [{ k: 'status', text: '' }, { k: 'answer', delta: ANSWER }],
     },
     {
@@ -165,8 +183,8 @@ SELECT count(*) FROM messages WHERE conversation_id = '${C}';  -- 24`,
       title: 'Append two messages and the tool run',
       active: ['api', 'postgres'],
       packet: { from: 'api', to: 'postgres', label: '1 transaction' },
-      explain: 'Rows 25 and 26 are added. The title stays: titles are only generated for the first answer. Note that history_messages_included is 6 of 24.',
-      payload: [{ title: 'metadata.context', body: contextUsage(5738, 8192, 6, 24, 4) }],
+      explain: 'Rows 25 and 26 are added. The title stays: titles are only generated for the first answer. The usage records memory_version 3 and 1 recalled message.',
+      payload: [{ title: 'metadata.context', body: contextUsage(6019, 8192, 6, 24, 4, { version: 3, recalled: 1 }) }],
       db: [
         { op: 'insert', table: 'messages', id: 'm25', values: { id: 'm25…', conversation_id: C, role: 'user', content: Q } },
         { op: 'insert', table: 'messages', id: 'm26', values: { id: 'm26…', conversation_id: C, role: 'assistant', content: ANSWER, meta: '{sources: [4], trace, metadata, stopped: false}' } },
@@ -180,8 +198,8 @@ SELECT count(*) FROM messages WHERE conversation_id = '${C}';  -- 24`,
       title: 'Send "done"',
       active: ['api', 'browser'],
       packet: { from: 'api', to: 'browser', label: 'event: done' },
-      explain: 'The Context panel in the app shows "History: 6 of 24 messages", so you can see that older turns were left out.',
-      payload: [{ title: 'metadata', body: metadata({ retrieval_count: 4, latency_ms: 7200, retrieval_latency_ms: 385, context: contextUsage(5738, 8192, 6, 24, 4) }) }],
+      explain: 'The Context panel shows the Memory and Recalled parts and "History: 6 of 24 messages". In the background, the memory update now folds in m17 and m18 (see "Thread memory update").',
+      payload: [{ title: 'metadata', body: metadata({ retrieval_count: 4, latency_ms: 7200, retrieval_latency_ms: 385, context: contextUsage(6019, 8192, 6, 24, 4, { version: 3, recalled: 1 }) }) }],
       chat: [{ k: 'final', text: ANSWER }, { k: 'sources', items: HITS }, { k: 'meta', text: `${MODEL} · 7.2 s · history 6 of 24` }],
     },
   ],

@@ -5,6 +5,8 @@ import { SEGMENTS, type Breakdown, type Segment } from '../engine/types.ts';
 const LABEL: Record<Segment, [string, string]> = {
   system: ['System', 'var(--ctx-system)'],
   tool_definitions: ['Tool definitions', 'var(--ctx-tool-defs)'],
+  memory: ['Memory', 'var(--ctx-memory)'],
+  recalled: ['Recalled', 'var(--ctx-recalled)'],
   history: ['History', 'var(--ctx-history)'],
   user_message: ['User message', 'var(--ctx-user)'],
   tool_calls: ['Tool calls', 'var(--ctx-tool-calls)'],

@@ -225,6 +225,8 @@ export interface ContextBreakdown {
   tool_calls: number;
   tool_results: number;
   completion: number;
+  memory?: number;
+  recalled?: number;
 }
 
 export interface ContextUsage {
@@ -236,6 +238,8 @@ export interface ContextUsage {
   memory_window: number;
   retrieved_chunks: number;
   estimated: boolean;
+  memory_version?: number | null;
+  recalled_messages?: number;
 }
 
 export interface ChatMetadata {
@@ -347,3 +351,33 @@ export interface McpServerCreate {
 }
 
 export type McpServerUpdate = Partial<McpServerCreate> & { disabled_tools?: string[] };
+
+export interface ModelChoice {
+  provider: ProviderId;
+  model: string;
+}
+
+export interface BackgroundModels {
+  title: ModelChoice;
+  memory: ModelChoice;
+}
+
+export interface MemoryFact {
+  text: string;
+  source_message_id: string | null;
+}
+
+export interface ThreadMemoryUpdate {
+  summary: string;
+  facts: MemoryFact[];
+  decisions: string[];
+  open: string[];
+}
+
+export interface ThreadMemory extends ThreadMemoryUpdate {
+  covers_until_message_id: string | null;
+  version: number;
+  model: string;
+  edited_by_user: boolean;
+  updated_at: string;
+}

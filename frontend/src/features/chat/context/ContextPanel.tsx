@@ -2,15 +2,17 @@ import type { MessageOut } from '@/types/api';
 import { ContextBar } from './ContextBar';
 import { ContextLegend } from './ContextLegend';
 import { formatPercent, formatTokens } from './contextStats';
+import { MemoryStatus } from './MemoryStatus';
 import { PanelSection } from './PanelSection';
 import { ThreadTotals } from './ThreadTotals';
 
 interface Props {
   messages: Pick<MessageOut, 'role' | 'meta'>[];
   contextLength: number | null;
+  conversationId?: string;
 }
 
-export function ContextPanel({ messages, contextLength }: Props) {
+export function ContextPanel({ messages, contextLength, conversationId }: Props) {
   const latest = [...messages].reverse().find((message) => message.role === 'assistant');
   const metadata = latest?.meta?.metadata;
   const usage = metadata?.context;
@@ -33,22 +35,27 @@ export function ContextPanel({ messages, contextLength }: Props) {
         {!latest && contextLength && <p className="text-muted-foreground text-xs">No turns yet</p>}
       </PanelSection>
       {usage && (
-        <>
-          <PanelSection>
-            <ContextLegend usage={usage} />
-            <p className="text-muted-foreground text-xs">Estimated (tiktoken)</p>
-          </PanelSection>
-          <PanelSection title="Memory">
-            <p>
-              History in context: {usage.history_messages_included} of {usage.history_messages_total} messages
-            </p>
-            {usage.history_messages_included < usage.history_messages_total && (
-              <p className="text-muted-foreground text-xs">
-                Older messages fall outside the memory window of {usage.memory_window} messages.
+        <PanelSection>
+          <ContextLegend usage={usage} />
+          <p className="text-muted-foreground text-xs">Estimated (tiktoken)</p>
+        </PanelSection>
+      )}
+      {(usage || conversationId) && (
+        <PanelSection title="Memory">
+          {usage && (
+            <>
+              <p>
+                History in context: {usage.history_messages_included} of {usage.history_messages_total} messages
               </p>
-            )}
-          </PanelSection>
-        </>
+              {usage.history_messages_included < usage.history_messages_total && (
+                <p className="text-muted-foreground text-xs">
+                  Older messages fall outside the memory window of {usage.memory_window} messages.
+                </p>
+              )}
+            </>
+          )}
+          <MemoryStatus conversationId={conversationId} usage={usage} />
+        </PanelSection>
       )}
       {metadata && (
         <PanelSection title="Latest turn">

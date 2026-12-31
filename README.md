@@ -19,6 +19,8 @@ that point to the file and lines it used. It runs on your own machine, with loca
 - **Search by meaning.** Find the right passage even when you don't remember the exact words.
 - **Ask questions.** A tool-calling agent searches, reads, and answers with `[n]` citations you can open.
 - **Watch it think.** Reasoning, tool steps and the answer stream in live. You can stop at any time.
+- **Keep long chats.** Older turns are summarized into a thread memory you can read and edit, and relevant
+  old messages are recalled word for word from Postgres.
 - **Pick your model.** Local Ollama by default, or OpenRouter, including models you add yourself.
 - **Add more tools.** Connect remote MCP servers, with OAuth sign-in or headers, and the agent can use their tools too.
 - **See the context window.** A panel shows how much was history, tool results, answer and free space.
@@ -95,7 +97,7 @@ Want to see it move? `make sim` opens a scripted [architecture simulation](archi
 ```bash
 git clone https://github.com/FarhanNanoCoder/engram.git
 cd engram
-make models   # pull qwen3:30b-a3b (chat), qwen3-embedding:0.6b (embeddings), qwen3:0.6b (titles)
+make models   # pull qwen3:30b-a3b (chat), qwen3-embedding:0.6b (embeddings), qwen3:0.6b (titles), qwen3:1.7b (memory)
 make dev      # create backend/.env, start the stack, print the URLs
 ```
 
@@ -151,6 +153,7 @@ Only connect servers you trust. Details in [MCP servers](docs/mcp.md).
 | `make migrate` | Apply database migrations |
 | `make seed` | Index sample documents |
 | `make eval` | Run retrieval evaluation |
+| `make eval-memory` | Run the thread memory evaluation |
 | `make test` | Run backend unit tests and frontend checks, in Docker |
 | `make shell` | Open a shell in the backend container |
 | `make prod` | Run the production build (frontend on :3000) |
@@ -172,6 +175,9 @@ Backend settings live in `backend/.env`. `make setup` (or `make dev`) creates it
 | `OPENROUTER_API_KEY` | empty | Optional, can be set in the UI instead |
 | `OPENROUTER_CHAT_MODEL` | `qwen/qwen3-30b-a3b` | Default OpenRouter model |
 | `TITLE_MODEL` | `qwen3:0.6b` | Small local model that names new chats |
+| `MEMORY_PROVIDER` | `ollama` | Who writes thread memory: `ollama` or `openrouter` |
+| `MEMORY_MODEL` | `qwen3:1.7b` | Model for thread memory. Settings overrides this and `TITLE_MODEL` |
+| `HISTORY_TAIL_RATIO` | `0.3` | Share of the input budget for recent messages kept word for word |
 | `OLLAMA_KEEP_ALIVE` | `2m` | Idle local models unload after this |
 | `EMBEDDING_PROVIDER` | `ollama` | `ollama` (native API) or `openai` (any `/v1` endpoint) |
 | `EMBEDDING_NUM_CTX` | `2048` | Context for the embedder, keeps its memory small |

@@ -29,7 +29,7 @@ function build(thinking: boolean): Step[] {
         ? 'Provider and model are chosen exactly as usual. With OLLAMA_THINK=true the /no_think switch is not added, so a thinking model such as Qwen3 reasons before it acts.'
         : 'Same question, same model. OLLAMA_THINK is false (the default), so the system prompt ends with /no_think. Thinking-only builds ignore the switch, and a model that cannot reason behaves like this anyway.',
       payload: [{ title: 'messages', body: [{ role: 'system', content: system }, { role: 'user', content: Q }] }],
-      context: { system: thinking ? 253 : 256, tool_definitions: 537, user_message: 8 },
+      context: { system: thinking ? 315 : 318, tool_definitions: 697, user_message: 8 },
       db: [conversation],
       chat: [{ k: 'user', text: Q }],
     },

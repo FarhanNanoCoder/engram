@@ -87,12 +87,14 @@ def fake_repositories(monkeypatch) -> list:
             saved.append((tool_name, kwargs["message_id"] is not None))
 
     async def no_history(*_):
-        return []
+        return [], None
 
     monkeypatch.setattr(module, "ConversationRepository", Conversations)
     monkeypatch.setattr(module, "MessageRepository", Messages)
     monkeypatch.setattr(module, "ToolExecutionRepository", Executions)
     monkeypatch.setattr(module, "load_history", no_history)
+    monkeypatch.setattr(module, "schedule_memory_update", lambda *_: None)
+    monkeypatch.setattr(module, "schedule_title", lambda *_: None)
     return saved
 
 

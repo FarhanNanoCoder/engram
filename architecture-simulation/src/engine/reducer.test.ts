@@ -18,14 +18,19 @@ assert.equal(start.tables.messages, undefined);
 const saved = stateAt(byId('new-chat'), stepOf('new-chat', 'persist'));
 assert.equal(saved.tables.messages?.length, 2);
 assert.equal(saved.tables.tool_executions?.length, 1);
-assert.equal(usedTokens(saved.context), 1392);
+assert.equal(usedTokens(saved.context), 1614);
 
 const titled = stateAt(byId('new-chat'), stepOf('new-chat', 'title-db'));
 assert.deepEqual(titled.tables.conversations?.[0].changed, ['title']);
 
 // over budget before fit(), under it after
-assert.equal(usedTokens(stateAt(byId('resume'), stepOf('resume', 'toolend')).context), 7195);
-assert.equal(usedTokens(stateAt(byId('resume'), stepOf('resume', 'fit')).context), 5720);
+assert.equal(usedTokens(stateAt(byId('resume'), stepOf('resume', 'toolend')).context), 6642);
+assert.equal(usedTokens(stateAt(byId('resume'), stepOf('resume', 'fit')).context), 5987);
+
+// the memory row moves to the next version and gains two vectors
+const folded = stateAt(byId('memory-update'), byId('memory-update').steps.length - 1);
+assert.equal(folded.tables.conversation_memory?.[0].values.version, 4);
+assert.equal(folded.tables['qdrant messages']?.length, 4);
 
 // answer_reset moves prose into the thinking block and drops the markup
 const reset = stateAt(byId('edge-cases'), stepOf('edge-cases', 'reset')).chat;

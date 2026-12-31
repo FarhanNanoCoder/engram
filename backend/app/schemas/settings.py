@@ -108,3 +108,14 @@ class OllamaModelInfo(BaseModel):
     fit: Literal["good", "tight", "too_large", "unknown"]
     fit_reason: str
     host_memory_gb: float | None
+
+
+class BackgroundModel(BaseModel):
+    provider: ProviderId
+    # empty turns the model off
+    model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+class BackgroundModels(BaseModel):
+    title: BackgroundModel
+    memory: BackgroundModel

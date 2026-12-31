@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+import httpx
 from langchain_core.outputs import ChatGenerationChunk
 from langchain_openai import ChatOpenAI
 
@@ -47,6 +48,26 @@ def _client(provider: Provider, model: str, enable_reasoning: bool) -> ChatOpenA
 async def create_llm(provider_id: ProviderId, model: str) -> ChatOpenAI:
     enable = provider_id == "openrouter" and await needs_reasoning_opt_in(model)
     return _client(await get_provider(provider_id), model, enable)
+
+
+async def ollama_chat(
+    model: str, messages: list[dict], timeout: float, response_format: str = "", **options
+) -> str:
+    """Ollama's native API: unlike /v1 it honours num_ctx, so small models stay small."""
+    body = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+        "keep_alive": "30s",
+        "options": options,
+    }
+    if response_format:
+        body["format"] = response_format
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(f"{settings.ollama_base_url.rstrip('/')}/api/chat", json=body)
+        response.raise_for_status()
+        return response.json()["message"]["content"]
 
 
 def clear_llm_cache() -> None:

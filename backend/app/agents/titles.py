@@ -2,9 +2,8 @@ import asyncio
 import re
 from uuid import UUID
 
-import httpx
-
-from app.core.config import settings
+from app.agents.background_models import get_background_models
+from app.agents.llm import create_llm, ollama_chat
 from app.core.logging import get_logger
 from app.db.repositories import ConversationRepository
 from app.db.session import SessionLocal
@@ -33,21 +32,22 @@ def clean_title(raw: str) -> str:
 
 
 async def generate_title(question: str, answer: str) -> str:
+    chosen = (await get_background_models()).title
+    if not chosen.model:
+        return ""
     prompt = PROMPT.format(question=question[:1000], answer=answer[:300])
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.post(
-            f"{settings.ollama_base_url.rstrip('/')}/api/chat",
-            json={
-                "model": settings.title_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "stream": False,
-                "think": False,
-                "keep_alive": "30s",
-                "options": {"num_ctx": 1024, "num_predict": 24, "temperature": 0.2},
-            },
-        )
-        response.raise_for_status()
-        return clean_title(response.json()["message"]["content"])
+    if chosen.provider == "openrouter":
+        llm = await create_llm(chosen.provider, chosen.model)
+        return clean_title((await llm.ainvoke(prompt)).text)
+    reply = await ollama_chat(
+        chosen.model,
+        [{"role": "user", "content": prompt}],
+        timeout=30,
+        num_ctx=1024,
+        num_predict=24,
+        temperature=0.2,
+    )
+    return clean_title(reply)
 
 
 async def _retitle(conversation_id: UUID, question: str, answer: str, placeholder: str) -> None:
@@ -67,9 +67,7 @@ async def _retitle(conversation_id: UUID, question: str, answer: str, placeholde
 
 
 def schedule_title(conversation_id: UUID, question: str, answer: str, placeholder: str) -> None:
-    """Best effort: the truncated question stays as the title if the local model is unavailable."""
-    if not settings.title_model:
-        return
+    """Best effort: the truncated question stays as the title if the model is unavailable."""
     task = asyncio.create_task(_retitle(conversation_id, question, answer, placeholder))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)

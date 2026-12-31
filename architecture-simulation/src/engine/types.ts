@@ -9,7 +9,9 @@ export type TableName =
   | 'document_chunks'
   | 'mcp_servers'
   | 'mcp_oauth_entries'
-  | 'qdrant points';
+  | 'conversation_memory'
+  | 'qdrant points'
+  | 'qdrant messages';
 
 export type Values = Record<string, unknown>;
 
@@ -20,6 +22,8 @@ export type Mutation =
 export const SEGMENTS = [
   'system',
   'tool_definitions',
+  'memory',
+  'recalled',
   'history',
   'user_message',
   'tool_calls',

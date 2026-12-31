@@ -28,7 +28,8 @@ The 30-second mental model:
 2. **Retrieve** (fast): question → vector → nearest chunks.
 3. **Answer** (the agent): a chat model calls search tools, reads the chunks, writes an answer with `[n]`.
 
-PostgreSQL holds facts (documents, jobs, chats). Qdrant holds vectors and chunk text.
+PostgreSQL holds facts (documents, jobs, chats and their memory). Qdrant holds vectors and chunk text,
+plus a text-free index of older chat messages.
 
 ---
 
@@ -143,7 +144,7 @@ rechecked. Every response also gets `nosniff`, `X-Frame-Options: DENY` and a ref
 | Target | What it does |
 |---|---|
 | `make setup` | create `backend/.env` with a random `SECRET_KEY` (only if missing) |
-| `make models` | `ollama pull` the embedding, chat and title models |
+| `make models` | `ollama pull` the embedding, chat, title and memory models |
 | `make ollama` | check Ollama is installed, start it if needed, wait until it answers |
 | `make dev` | setup, ollama, build and start in the background (fresh anonymous volumes), wait, print URLs |
 | `make stop` | stop dev and prod stacks and orphans, a Vite started from `frontend/`, unload local models |
@@ -152,6 +153,7 @@ rechecked. Every response also gets `nosniff`, `X-Frame-Options: DENY` and a ref
 | `make migrate` | `alembic upgrade head` |
 | `make seed` | upload the sample docs in `backend/tests/fixtures/docs` |
 | `make eval` | retrieval evaluation |
+| `make eval-memory` | thread memory evaluation |
 | `make test` | backend unit tests, then frontend typecheck, lint and tests, all in Docker |
 | `make prod` / `make prod-down` | production stack |
 | `make clean` | stop and delete volumes (all data) |
@@ -195,8 +197,8 @@ use a repository straight from the route.
 | `core/` | `config`, `logging`, `exceptions`, `crypto`, `tokens`, `text`, `observability` |
 | `db/` | `session.py`, `models/`, `repositories/`, `migrations/` |
 | `ingestion/` | `service` (register, retry, delete), `pipeline`, `parsers/`, `chunkers/`, `embedding`, `sources` (GitHub) |
-| `retrieval/` | `vector_store` (Qdrant), `retriever` (dedupe), `service`, `context` (builds `<source>` blocks) |
-| `agents/` | `orchestrator`, `agent_loop`, `budget`, `tools/`, `chains/`, `providers/`, prompts, memory, citations, `titles`, `think`, `context_usage`, `llm`, `events` (live events and trace) |
+| `retrieval/` | `vector_store` (Qdrant), `conversation_index` (vectors of chat messages), `retriever` (dedupe), `service`, `context` (builds `<source>` blocks) |
+| `agents/` | `orchestrator`, `agent_loop`, `budget`, `tools/`, `chains/`, `providers/`, prompts, `memory` (what a turn sends), `memory_update`, `background_models`, citations, `titles`, `think`, `context_usage`, `llm`, `events` (live events and trace) |
 | `mcp/` | `client`, `service`, `oauth`, `naming`, `headers`, `results` |
 | `workers/` | `ingestion_worker` |
 
@@ -377,6 +379,11 @@ All files of a repository have `source_type: "github"`. `content_kind` says what
 filtering on `source_type=code` also finds code from repositories. Repositories indexed before this field
 existed need a reindex.
 
+A second collection, `conversation_messages`, indexes older chat messages for
+[recall](pipeline.md#thread-memory). Cosine, vectors and int8 quantization both on disk, a keyword index
+on `conversation_id`. The payload is `{conversation_id, message_id, role, created_at, chunk}`: **no
+text**, which is read from Postgres by id. It is created on first use.
+
 ---
 
 ## 7. Retrieval
@@ -430,7 +437,7 @@ Event shapes are in [streaming.md](streaming.md).
     |-- POST /chat/stream ------>|                           |                       |
     |   fetch + ReadableStream   | PHASE 1: prepare          |                       |
     |                            |  provider, model, window, tools?                  |
-    |                            |  history, MCP tool list   |                       |
+    |                            |  memory, recall, tail, MCP tool list              |
     |                            |  new chat: create and commit it                   |
     |<== start ==================|                           |                       |
     |                            | PHASE 2: run (no database session held)           |
@@ -445,6 +452,7 @@ Event shapes are in [streaming.md](streaming.md).
     |                            |<-- final answer ----------|                       |
     |                            | PHASE 3: save messages + tool runs, one commit    |
     |<== done {response} ========|                           |                       |
+    |                            | background: title, thread memory update           |
 ```
 
 `---` is a call, `===` is an event on the open response. Events pass through a `TurnRecorder`
@@ -457,7 +465,7 @@ HTTP error. An idle stream sends `: ping` every 15 s. Code: `api/routes/chat.py`
 `agents/orchestrator.py`.
 
 ```
- messages = [system prompt + scope note, ...history, user message]
+ messages = [system prompt + scope note, thread memory, recalled messages, ...history, user message]
    |
    +-- model has no tool support? --> run search_documentation once --> one LLM call, no tools
    |
@@ -516,11 +524,15 @@ Before **every** model call the input is trimmed to fit.
 
  too big?  1. drop the oldest history messages
  still?    2. cut the largest tool results (marked "[truncated to fit the context window]")
- never cut: system prompt, current question
+ never cut: system messages (prompt, thread memory, recalled), current question
 ```
 
 If the window of a model is unknown, `CONTEXT_DEFAULT_TOKENS` (32768) is used. Trimming only changes
 what is sent. Saved chats stay whole.
+
+What goes into the history before trimming is decided by `agents/memory.py`: a verbatim tail sized by
+`HISTORY_TAIL_RATIO`, messages not yet folded into memory, the thread memory block and recalled older
+messages. The full picture is in [pipeline.md](pipeline.md#thread-memory).
 
 Things worth knowing:
 
@@ -536,8 +548,12 @@ Things worth knowing:
 - **Thinking** is shown and saved, but never sent back to the model. History is message text only.
 - **`/no_think`** is added to the system prompt for Ollama unless `OLLAMA_THINK=true`.
 - **Titles** start as the first 60 characters of the first question. After the first answer, a background
-  task asks the local `TITLE_MODEL` for a 3 to 6 word title (`agents/titles.py`). If that fails, the
+  task asks the title model for a 3 to 6 word title (`agents/titles.py`). If that fails, the
   placeholder stays.
+- **Background tasks** run in the API process after the save: the title (first answer) and the
+  [thread memory](pipeline.md#thread-memory) update (every turn, `agents/memory_update.py`). Neither runs
+  for a stopped turn. Which model does them is set in Settings (`app_settings`), else by `TITLE_MODEL` and
+  `MEMORY_PROVIDER` / `MEMORY_MODEL`.
 - **Streamed text is a preview.** `done` carries the cleaned answer, and the UI swaps it in.
 
 ---
@@ -550,6 +566,7 @@ Things worth knowing:
 | `search_repository` | `repository_id`, `query` | `<source>` blocks from one repository |
 | `summarize_document` | `document_id` | `summary`, `key_concepts`, `key_decisions` |
 | `analyze_code` | `code` (max 20000 chars), `question` | `explanation`, `dependencies`, `observations` |
+| `search_conversation` | `query`, `limit?` (1 to 10) | excerpts of earlier messages in this chat |
 | `mcp_<server>_<tool>` | whatever the server declares | `<tool_output source="mcp:<server>">` text |
 
 Built-in tools validate arguments with pydantic and reject unknown fields. They only read indexed data:
@@ -693,11 +710,11 @@ Each answer records how the model's context window was filled. The chat's Contex
 
 ```
  context_window = 32768
- +--------+------------------+---------+------+------------+--------------+------------+----------+
- | system | tool_definitions | history | user | tool_calls | tool_results | completion |   free   |
- |        |                  |         | _msg |            |              |            |          |
- +--------+------------------+---------+------+------------+--------------+------------+----------+
- |<------------------------------------- used_tokens ------------------------------->|
+ +--------+------------------+--------+----------+---------+------+------------+--------------+------------+------+
+ | system | tool_definitions | memory | recalled | history | user | tool_calls | tool_results | completion | free |
+ |        |                  |        |          |         | _msg |            |              |            |      |
+ +--------+------------------+--------+----------+---------+------+------------+--------------+------------+------+
+ |<----------------------------------------------- used_tokens ------------------------------------------->|
 ```
 
 Measured on the **largest** model call of the turn, after trimming, so it shows what was really sent. `completion` is the
@@ -707,20 +724,24 @@ final answer. All segments are `tiktoken` estimates, marked `estimated: true`.
 |---|---|
 | `system` | system prompt, scope note, `/no_think`, final-answer nudge |
 | `tool_definitions` | JSON schemas of the bound tools, MCP ones included |
-| `history` | earlier messages that were actually sent |
+| `memory` | the thread memory block |
+| `recalled` | quoted older messages |
+| `history` | earlier messages sent verbatim |
 | `user_message` | the current question |
 | `tool_calls` | the model's tool requests (name and arguments) |
 | `tool_results` | what the tools returned |
 | `completion` | the answer |
 
 The same object (`metadata.context`) also has `context_window`, `used_tokens`,
-`history_messages_included`, `history_messages_total`, `memory_window` and `retrieved_chunks`.
+`history_messages_included`, `history_messages_total`, `memory_window`, `memory_version`,
+`recalled_messages` and `retrieved_chunks`.
 
 `metadata.prompt_tokens` and `completion_tokens` are different: they are the provider's own counts,
 summed over every call in the turn.
 
 The panel (`frontend/src/features/chat/context/`) shows the latest turn as a stacked bar and legend, how
-much history fit, and thread totals it computes from message metadata (turns, tokens, chunks, tool calls,
+much history fit, the memory version and recalled count (with **View memory**), and thread totals it
+computes from message metadata (turns, tokens, chunks, tool calls,
 average latency). Older messages without this data are fine.
 
 ---
@@ -763,6 +784,25 @@ average latency). Older messages without this data are fine.
                          | error, duration_ms     |
                          +------------------------+
 
+ +-------------------------------+
+ | conversation_memory           |   1 row per chat
+ |-------------------------------|
+ | conversation_id  PK, FK casc  |
+ | summary                       |
+ | facts (jsonb)                 |   [{text, source_message_id}]
+ | decisions, open_items (jsonb) |
+ | covers_until_message_id       |
+ | version, model                |
+ | edited_by_user, updated_at    |
+ +-------------------------------+
+
+ +-------------------------+
+ | app_settings            |
+ |-------------------------|
+ | key               PK    |   "background_models"
+ | value (jsonb)           |
+ +-------------------------+
+
  +-------------------------+
  | custom_models           |
  |-------------------------|
@@ -791,17 +831,18 @@ average latency). Older messages without this data are fine.
                                     +-----------------------------------------+
 ```
 
-Deleting a document, conversation or MCP server cascades to its rows. `custom_models` and
-`provider_credentials` stand alone.
+Deleting a document, conversation or MCP server cascades to its rows. A deleted conversation's vectors are
+also removed from Qdrant. `custom_models`, `provider_credentials` and `app_settings` stand alone.
 An assistant message keeps its sources, trace and stopped flag in `messages.meta`.
 
-- Primary keys are UUIDs, except `provider_credentials.provider`.
-- All tables except `document_chunks` and `mcp_oauth_entries` have `created_at`. `documents`, `ingestion_jobs`, `conversations`,
+- Primary keys are UUIDs, except `provider_credentials.provider` and `app_settings.key`.
+- All tables except `document_chunks`, `mcp_oauth_entries`, `conversation_memory` and `app_settings` have
+  `created_at`. `conversation_memory` has `updated_at`. `documents`, `ingestion_jobs`, `conversations`,
   `provider_credentials`, `mcp_servers` and `custom_models` also have `updated_at`.
 - Enums are stored as strings (`db/models/enums.py`): `SourceType` (`pdf`, `markdown`, `text`, `code`,
   `github`), `DocumentStatus`, `JobStatus`, `JobStage`, `McpTransport`, `McpStatus`.
 - Migrations: `0001_initial`, `0002_provider_credentials`, `0003_mcp_servers`,
-  `0004_custom_models`, `0005_custom_model_status`, `0006_mcp_oauth`.
+  `0004_custom_models`, `0005_custom_model_status`, `0006_mcp_oauth`, `0007_conversation_memory`.
 
 ---
 
@@ -829,6 +870,10 @@ All routes are under `/api/v1` (`API_PREFIX`). Interactive docs: http://localhos
 | POST | `/conversations` | `{title?}` | 201 `ConversationOut` |
 | GET | `/conversations/{conversation_id}` | | `ConversationDetail` (messages, tool runs) |
 | DELETE | `/conversations/{conversation_id}` | | 204 |
+| GET | `/conversations/{conversation_id}/memory` | | `MemoryOut`, 404 if none yet |
+| PUT | `/conversations/{conversation_id}/memory` | `{summary, facts, decisions, open, version?}` | `MemoryOut`, 409 if `version` is stale |
+| GET | `/settings/background-models` | | `{title: {provider, model}, memory: {provider, model}}` |
+| PUT | `/settings/background-models` | same shape | same, 422 if OpenRouter has no key |
 | GET | `/settings/providers` | | `ProviderCredentialOut[]` |
 | PUT | `/settings/providers/{provider}` | `{api_key}` | `ProviderCredentialOut` (only `openrouter`) |
 | DELETE | `/settings/providers/{provider}` | | 204 |
@@ -869,7 +914,7 @@ React 19, TypeScript, Vite, Tailwind 4, shadcn/ui, React Query, React Router, `m
 ```
  pages/            ChatPage  DocumentsPage  IngestionPage  SearchPage  SettingsPage  NotFoundPage
     |
- features/         chat (+ context)   documents   ingestion   search   settings   mcp
+ features/         chat (+ context, memory)   documents   ingestion   search   settings   mcp
     |
  hooks/            one React Query hook per query or mutation; keys in queryKeys.ts
     |
@@ -941,7 +986,8 @@ messages without a trace are built from `tool_executions`.
 
 ### Behaviour worth knowing
 
-- **Settings** has two sections: `LocalSection` (add an Ollama model by name: inspect card with size,
+- **Settings** has a `BackgroundModelsCard` (which model writes titles and thread memory, local or
+  OpenRouter) and two model sections: `LocalSection` (add an Ollama model by name: inspect card with size,
   parameters, quantization and device fit, then Add or Download & add with live progress) and
   `OpenRouterSection` (one API key row with Replace/Remove, then models added from a searchable catalog
   or an exact id with "Did you mean" suggestions).
@@ -950,6 +996,9 @@ messages without a trace are built from `tool_executions`.
   models), and the source (all knowledge or one repository).
 - **Responses**: thinking and tool steps fold away when the answer is done, sources start folded, and
   saved answers have Retry and Copy.
+- **Thread memory**: the Context panel shows the memory version and recalled count. **View memory** opens
+  a sheet (`chat/memory/`) with summary, facts, decisions and open items; facts have a chip that scrolls to
+  the source message, and everything can be edited.
 - **Long code blocks** (over 20 lines or 1200 characters) become cards that open the code panel
   (`chat/markdown/`).
 - **MCP sign-in**: `useMcpSignIn` opens the provider's page in a new tab and polls until the status changes.
@@ -1073,7 +1122,12 @@ Backend settings live in `backend/app/core/config.py` and are read from `backend
 | Retrieval | `RETRIEVAL_TOP_K`, `RETRIEVAL_SCORE_THRESHOLD` | `5`, `0.3` |
 | | `CONTEXT_TOKEN_BUDGET` | `6000` |
 | Token budget | `CONTEXT_DEFAULT_TOKENS`, `COMPLETION_RESERVE_TOKENS` | `32768`, `2048` |
-| Agent | `AGENT_MAX_ITERATIONS`, `MEMORY_WINDOW_MESSAGES` | `5`, `10` |
+| Agent | `AGENT_MAX_ITERATIONS` | `5` |
+| History | `HISTORY_TAIL_RATIO`, `MEMORY_WINDOW_MESSAGES` | `0.3`, `40` |
+| Thread memory | `MEMORY_PROVIDER`, `MEMORY_MODEL` | `ollama`, `qwen3:1.7b` |
+| | `MEMORY_NUM_CTX`, `MEMORY_REBUILD_EVERY` | `8192`, `5` |
+| Recall | `CONVERSATION_INDEX_COLLECTION` | `conversation_messages` |
+| | `RECALL_TOP_K`, `RECALL_SCORE_THRESHOLD`, `RECALL_MIN_CHARS` | `4`, `0.4`, `20` |
 | MCP | `MCP_TIMEOUT_SECONDS`, `MCP_MAX_RESULT_CHARS` | `30`, `8000` |
 | | `PUBLIC_API_URL` | `http://localhost:8000` |
 | Uploads | `UPLOAD_DIR`, `MAX_UPLOAD_MB` | `/data/uploads`, `20` |
@@ -1098,6 +1152,7 @@ up in the browser, so never put secrets there.
 | What | Where | Run |
 |---|---|---|
 | Backend unit tests (offline) | `backend/tests/unit/` | `make test` |
+| Thread memory evaluation | `backend/tests/evaluation/` | `make eval-memory` |
 | Frontend typecheck, lint, unit tests | `frontend/` (`*.test.ts`) | `make test` |
 | Retrieval evaluation | `backend/tests/evaluation/` | `make seed`, then `make eval` |
 

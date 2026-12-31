@@ -3,15 +3,17 @@ from functools import lru_cache
 from time import perf_counter
 from uuid import UUID
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.agent_loop import AgentLoop
+from app.agents.budget import input_budget
 from app.agents.citations import strip_dangling_citations
 from app.agents.context_usage import summarize
 from app.agents.events import TurnRecorder
 from app.agents.llm import create_llm
-from app.agents.memory import as_history, load_history
+from app.agents.memory import History, build_history, load_history
+from app.agents.memory_update import schedule_memory_update
 from app.agents.prompts import NO_THINK_SWITCH, SCOPE_NOTE, SYSTEM_PROMPT
 from app.agents.providers.catalog import context_window, resolve, supports_tools
 from app.agents.think import strip_think
@@ -102,18 +104,18 @@ class ChatOrchestrator:
         window = await context_window(provider, model)
         use_tools = await supports_tools(provider, model)
         loop = await self._loop_for(provider, model)
+        budget = input_budget(window)
         if request.retry_message_id:
-            question, history, history_total = await self._retry_history(session, request)
+            question, history = await self._retry_history(session, request, budget)
             request = request.model_copy(update={"message": question})
         else:
-            history, history_total = await self._history(session, request.conversation_id)
+            history = await self._history(session, request, budget)
         messages = [
             SystemMessage(_system_prompt(request, provider)),
-            *history,
+            *history.messages,
             HumanMessage(request.message),
         ]
         ctx = ToolContext(repository_id=request.repository_id, document_id=request.document_id)
-        included = len(history)
 
         async def save(stopped: bool = False) -> ChatResponse | None:
             result = turn.result
@@ -127,10 +129,12 @@ class ChatOrchestrator:
                 result.breakdown or ContextBreakdown(),
                 result.answer,
                 context_window=window,
-                history_included=included - result.history_dropped,
-                history_total=history_total,
+                history_included=history.included - result.history_dropped,
+                history_total=history.total,
                 memory_window=settings.memory_window_messages,
                 retrieved_chunks=len(ctx.sources),
+                memory_version=history.memory_version,
+                recalled_messages=history.recalled,
             )
             conversation = await self._conversation(session, request, user_id)
             return await self._persist(
@@ -165,6 +169,7 @@ class ChatOrchestrator:
                 },
             )
         try:
+            ctx.conversation_id = request.conversation_id
             # no session is open while the model and tools run
             await loop.run(messages, ctx, window, turn, use_tools)
             # past this point a disconnect must not interrupt the write
@@ -187,26 +192,25 @@ class ChatOrchestrator:
             await conversations.delete(conversation)
         await session.commit()
 
-    async def _history(
-        self, session: AsyncSession, conversation_id: UUID | None
-    ) -> tuple[list[BaseMessage], int]:
+    async def _history(self, session: AsyncSession, request: ChatRequest, budget: int) -> History:
+        conversation_id = request.conversation_id
         if conversation_id is None:
-            return [], 0
+            return History()
         if await ConversationRepository(session).get(conversation_id) is None:
             raise NotFoundError("Conversation not found")
-        history = await load_history(session, conversation_id)
-        total = await MessageRepository(session).count(conversation_id)
+        rows, memory = await load_history(session, conversation_id)
         # releases the connection, and forgets loaded rows so they are read again afterwards
         await session.close()
-        return history, total
+        return await build_history(conversation_id, request.message, rows, memory, budget)
 
     async def _retry_history(
-        self, session: AsyncSession, request: ChatRequest
-    ) -> tuple[str, list[BaseMessage], int]:
+        self, session: AsyncSession, request: ChatRequest, budget: int
+    ) -> tuple[str, History]:
         """The question behind the answer being retried, and the history before it."""
-        if await ConversationRepository(session).get(request.conversation_id) is None:
+        conversation_id = request.conversation_id
+        if await ConversationRepository(session).get(conversation_id) is None:
             raise NotFoundError("Conversation not found")
-        rows = await MessageRepository(session).list_for_conversation(request.conversation_id)
+        rows, memory = await load_history(session, conversation_id)
         at = next((i for i, m in enumerate(rows) if m.id == request.retry_message_id), None)
         if at is None:
             raise NotFoundError("Message not found")
@@ -215,10 +219,12 @@ class ChatOrchestrator:
         asked = next((i for i in reversed(range(at)) if rows[i].role == "user"), None)
         if asked is None:
             raise ValidationError("No user message precedes this answer")
-        start = max(asked - settings.memory_window_messages, 0)
-        question, history = rows[asked].content, as_history(rows[start:asked])
+        question = rows[asked].content
         await session.close()
-        return question, history, asked
+        history = await build_history(
+            conversation_id, question, rows[:asked], memory, budget, later=rows[asked:]
+        )
+        return question, history
 
     async def _conversation(
         self, session: AsyncSession, request: ChatRequest, user_id: str | None
@@ -313,6 +319,8 @@ class ChatOrchestrator:
         await session.commit()
         if needs_title and not stopped:
             schedule_title(conversation.id, request.message, answer, placeholder)
+        if not stopped:
+            schedule_memory_update(conversation.id, input_budget(usage.context_window))
         log.info("chat_completed", extra=metadata.model_dump(exclude={"model"}))
         return response
 

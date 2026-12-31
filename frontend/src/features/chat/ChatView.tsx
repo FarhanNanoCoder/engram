@@ -105,6 +105,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
           id="context-panel"
           open={panel.open}
           onClose={panel.close}
+          conversationId={conversationId}
           // The answer still streaming has no usage yet; keep showing the last finished turn.
           messages={messages.filter((message) => message.role === 'user' || !turnStreaming || message.id !== 'pending-assistant')}
           contextLength={

@@ -11,7 +11,7 @@ from langchain_core.messages import (
 )
 from langchain_core.messages.ai import add_ai_message_chunks
 
-from app.agents.budget import fit
+from app.agents.budget import fit, input_budget
 from app.agents.context_usage import largest, measure
 from app.agents.events import TurnRecorder
 from app.agents.prompts import (
@@ -90,8 +90,7 @@ class AgentLoop:
         turn = turn or TurnRecorder()
         # kept on the recorder so a stopped turn can still be saved
         result = turn.result
-        window = context_window or settings.context_default_tokens
-        budget = max(window - settings.completion_reserve_tokens, window // 2)
+        budget = input_budget(context_window)
         if not use_tools:
             search = {
                 "name": "search_documentation",

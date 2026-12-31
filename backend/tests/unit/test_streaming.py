@@ -7,6 +7,7 @@ import pytest
 from langchain_core.messages import AIMessageChunk
 from pydantic import ValidationError as PydanticError
 
+from app.agents import memory
 from app.agents import orchestrator as module
 from app.agents.agent_loop import AgentLoop
 from app.agents.events import TurnRecorder
@@ -154,7 +155,16 @@ def db(monkeypatch):
 
     monkeypatch.setattr(module, "resolve", resolve)
     monkeypatch.setattr(module, "ConversationRepository", Repository)
+
+    class Memories(Repository):
+        async def get(self, conversation_id):
+            return None
+
     monkeypatch.setattr(module, "MessageRepository", Messages)
+    monkeypatch.setattr(memory, "MessageRepository", Messages)
+    monkeypatch.setattr(memory, "ConversationMemoryRepository", Memories)
+    monkeypatch.setattr(module, "schedule_memory_update", lambda *_: None)
+    monkeypatch.setattr(module, "schedule_title", lambda *_: None)
     monkeypatch.setattr(module, "ToolExecutionRepository", Executions)
     monkeypatch.setattr(route, "SessionLocal", Session)
     return SimpleNamespace(

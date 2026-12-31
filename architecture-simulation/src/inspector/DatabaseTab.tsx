@@ -42,7 +42,7 @@ export function DatabaseTab({ tables }: { tables: SimState['tables'] }) {
           <h3 className="mb-1.5 flex items-baseline gap-2 font-mono text-xs font-bold">
             {table}
             <span className="text-muted-foreground font-sans font-normal">
-              {table === 'qdrant points' ? 'Qdrant' : 'Postgres'} · {rows.length} shown
+              {table.startsWith('qdrant') ? 'Qdrant' : 'Postgres'} · {rows.length} shown
             </span>
           </h3>
           <div className="space-y-1.5">

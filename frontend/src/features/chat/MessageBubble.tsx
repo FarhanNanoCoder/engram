@@ -36,6 +36,7 @@ export function MessageBubble({ message: saved, waiting, conversationId, retryDi
     return (
       <motion.article
         {...ENTER}
+        data-message-id={saved.id}
         className="bg-primary text-primary-foreground max-w-[80%] self-end rounded-2xl rounded-br-sm px-4 py-2.5 text-sm wrap-anywhere whitespace-pre-wrap"
       >
         {message.content}
@@ -68,7 +69,7 @@ export function MessageBubble({ message: saved, waiting, conversationId, retryDi
   }
 
   return (
-    <motion.article {...ENTER} className="bg-card flex scroll-mt-4 flex-col gap-3 rounded-2xl rounded-bl-sm border p-5">
+    <motion.article {...ENTER} data-message-id={saved.id} className="bg-card flex scroll-mt-4 flex-col gap-3 rounded-2xl rounded-bl-sm border p-5">
       <TraceTimeline key={`trace-${attempt}`} trace={trace} live={live} />
       {live && !trace.length && !message.content && <ThinkingIndicator label={pendingLabel} />}
       {/* The server's placeholder for an empty stopped answer; the badge already says it. */}

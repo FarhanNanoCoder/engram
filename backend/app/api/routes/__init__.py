@@ -27,3 +27,4 @@ for module in (
     mcp,
 ):
     api_router.include_router(module.router)
+api_router.include_router(settings.background_router)

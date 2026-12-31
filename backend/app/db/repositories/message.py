@@ -23,6 +23,14 @@ class MessageRepository:
     async def get(self, message_id: UUID) -> Message | None:
         return await self.session.get(Message, message_id)
 
+    async def list_by_ids(self, conversation_id: UUID, ids: list[UUID]) -> list[Message]:
+        query = (
+            select(Message)
+            .where(Message.conversation_id == conversation_id, Message.id.in_(ids))
+            .order_by(Message.created_at)
+        )
+        return list(await self.session.scalars(query))
+
     async def list_for_conversation(
         self, conversation_id: UUID, limit: int | None = None
     ) -> list[Message]:
