@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.routes import (
+    artifacts,
     chat,
     conversations,
     custom_models,
@@ -22,6 +23,7 @@ for module in (
     search,
     chat,
     conversations,
+    artifacts,
     settings,
     custom_models,
     mcp,

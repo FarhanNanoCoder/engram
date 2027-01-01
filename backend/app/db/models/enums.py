@@ -35,6 +35,14 @@ class McpStatus(StrEnum):
     NEEDS_AUTH = "needs_auth"
 
 
+class ArtifactType(StrEnum):
+    HTML = "html"
+    SVG = "svg"
+    MERMAID = "mermaid"
+    MARKDOWN = "markdown"
+    CODE = "code"
+
+
 class JobStage(StrEnum):
     VALIDATING = "validating"
     EXTRACTING = "extracting"

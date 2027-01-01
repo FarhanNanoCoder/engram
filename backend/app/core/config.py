@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     recall_top_k: int = 4
     recall_score_threshold: float = 0.4
     recall_min_chars: int = 20
+    artifact_max_bytes: int = 500_000
     upload_dir: str = "/data/uploads"
     max_upload_mb: int = 20
     max_extracted_chars: int = 5_000_000
