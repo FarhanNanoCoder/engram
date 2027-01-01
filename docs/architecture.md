@@ -3,7 +3,7 @@
 For the end-to-end flow of an upload and a chat message, see [pipeline.md](pipeline.md).
 
 A guide to how Engram works, part by part. The code is the source of truth; paths point you to it.
-Product requirements live in [prd.md](prd.md). Deep dives: [streaming chat](streaming.md),
+Deep dives: [streaming chat](streaming.md),
 [model providers](model-providers.md) and [MCP servers](mcp.md).
 
 Contents: [mental model](#1-what-engram-is) · [system](#2-system-overview) ·

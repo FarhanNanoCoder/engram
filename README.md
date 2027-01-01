@@ -261,7 +261,6 @@ Switch back to the `dev` section before you use `make dev` again.
 | [Streaming chat](docs/streaming.md) | you're working with the live event stream |
 | [Model providers](docs/model-providers.md) | you're configuring Ollama, OpenRouter or embeddings |
 | [MCP servers](docs/mcp.md) | you're connecting external tools |
-| [PRD](docs/prd.md) | you want to know what Engram set out to be |
 
 ## Security notes
 
