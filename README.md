@@ -19,6 +19,8 @@ that point to the file and lines it used. It runs on your own machine, with loca
 - **Search by meaning.** Find the right passage even when you don't remember the exact words.
 - **Ask questions.** A tool-calling agent searches, reads, and answers with `[n]` citations you can open.
 - **Watch it think.** Reasoning, tool steps and the answer stream in live. You can stop at any time.
+- **Make artifacts.** Pages, SVG images, mermaid diagrams, documents and code files open in a side panel,
+  keep every version, and are searchable in an Artifacts library (`/artifacts`, `/artifacts/:id`).
 - **Keep long chats.** Older turns are summarized into a thread memory you can read and edit, and relevant
   old messages are recalled word for word from Postgres. In `make eval-memory`, 12 of 12 early details
   stay reachable on a 60-message chat (the old last-10 window: 0), at about 3000 history tokens instead of
@@ -72,6 +74,7 @@ vectors and the chunk text.
   agent (chat model) <----------------------+
         |                                   |
         +-- needs information? --> tool: search, summarize, analyze code, or MCP
+        +-- something to keep? --> tool: create or update an artifact
         |
         v
   answer with [n] citations --> you
@@ -209,8 +212,8 @@ engram/
     tests/          unit tests and retrieval evaluation
   frontend/
     src/
-      pages/        chat, documents, ingestion, search, settings
-      features/     chat, documents, ingestion, search, settings, mcp
+      pages/        chat, artifacts, documents, ingestion, search, settings
+      features/     chat, artifacts, documents, ingestion, search, settings, mcp
       components/   app widgets, shadcn/ui, layout
       hooks/  api/  lib/  types/
   docs/             how it all works
@@ -268,6 +271,8 @@ Please read this before you put Engram anywhere but your own machine.
 - API keys, MCP headers and sign-in tokens are encrypted at rest and never returned in full. If you change
   `SECRET_KEY`, you'll need to enter them again.
 - The backend will call any MCP URL you enter, including internal addresses.
+- HTML artifacts run in a sandboxed frame with no access to the app, but they can load some things over
+  `https` ([details](docs/architecture.md#artifact-content)).
 - Defences against prompt injection lower the risk, but don't remove it.
 
 More in the [security section](docs/architecture.md#16-security).

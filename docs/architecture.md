@@ -448,6 +448,7 @@ Event shapes are in [streaming.md](streaming.md).
     |<== tool_start =========================================|                       |
     |                            |                           |-- run the tool ------>|
     |<== tool_end ===========================================|<- result -------------|
+    |<== artifact ===========================================|  (it wrote an artifact)
     |                            |                           |  ... next LLM call    |
     |                            |<-- final answer ----------|                       |
     |                            | PHASE 3: save messages + tool runs, one commit    |
@@ -545,7 +546,7 @@ Things worth knowing:
   code (backtick or `~~~` fences, indented blocks, inline code). Old `[n]` markers are removed from
   history before it is sent, so they cannot be reused.
 - **The request scope** (`repository_id`, `document_id`) is told to the model and also enforced in the tools.
-- **Assistant `meta`** holds `{sources, tool_executions, metadata, trace, stopped}`, so a reload shows the
+- **Assistant `meta`** holds `{sources, tool_executions, metadata, trace, stopped, artifacts}`, so a reload shows the
   same answer, thinking and steps.
 - **Thinking** is shown and saved, but never sent back to the model. History is message text only.
 - **`/no_think`** is added to the system prompt for Ollama unless `OLLAMA_THINK=true`.
@@ -572,10 +573,14 @@ Things worth knowing:
 | `summarize_document` | `document_id` | `summary`, `key_concepts`, `key_decisions` |
 | `analyze_code` | `code` (max 20000 chars), `question` | `explanation`, `dependencies`, `observations` |
 | `search_conversation` | `query`, `limit?` (1 to 10) | excerpts of earlier messages in this chat |
+| `create_artifact` | `title` (max 200), `type` (`html`, `svg`, `mermaid`, `markdown`, `code`), `content`, `language?` | id and version 1 |
+| `update_artifact` | `artifact_id`, `content` (complete), `title?` | id and new version |
+| `get_artifact` | `artifact_id`, `version?` | the content |
 | `mcp_<server>_<tool>` | whatever the server declares | `<tool_output source="mcp:<server>">` text |
 
-Built-in tools validate arguments with pydantic and reject unknown fields. They only read indexed data:
-no code execution, no filesystem, no env vars. `source_type` is an enum in the tool schema (`pdf`,
+Built-in tools validate arguments with pydantic and reject unknown fields. The search and analysis
+tools only read indexed data, and the artifact tools only write the `artifacts` tables, for the current chat.
+None runs code or touches the filesystem or env vars. `source_type` is an enum in the tool schema (`pdf`,
 `markdown`, `text`, `code`, `github`).
 
 The request scope is enforced on the server, whatever the model asks:
@@ -585,6 +590,9 @@ The request scope is enforced on the server, whatever the model asks:
 | `search_documentation` | scope is the filter; the model's `document_id` is ignored |
 | `search_repository` | scope replaces or adds to the model's filter |
 | `summarize_document` | any other document id is rejected |
+
+`content` is limited to `ARTIFACT_MAX_BYTES` (500,000) and refused if it carries the truncation mark. The
+flow is in [pipeline.md](pipeline.md#artifacts).
 
 If filters the model chose itself find nothing, `search_documentation` searches once more without them
 (the scope stays) and says so in the result.
@@ -715,11 +723,11 @@ Each answer records how the model's context window was filled. The chat's Contex
 
 ```
  context_window = 32768
- +--------+------------------+--------+----------+---------+------+------------+--------------+------------+------+
- | system | tool_definitions | memory | recalled | history | user | tool_calls | tool_results | completion | free |
- |        |                  |        |          |         | _msg |            |              |            |      |
- +--------+------------------+--------+----------+---------+------+------------+--------------+------------+------+
- |<----------------------------------------------- used_tokens ------------------------------------------->|
+ +--------+------------------+--------+----------+---------+-----------+------+------------+--------------+------------+------+
+ | system | tool_definitions | memory | recalled | history | artifacts | user | tool_calls | tool_results | completion | free |
+ |        |                  |        |          |         |           | _msg |            |              |            |      |
+ +--------+------------------+--------+----------+---------+-----------+------+------------+--------------+------------+------+
+ |<------------------------------------------------------ used_tokens ------------------------------------------------>|
 ```
 
 Measured on the **largest** model call of the turn, after trimming, so it shows what was really sent. `completion` is the
@@ -732,6 +740,7 @@ final answer. All segments are `tiktoken` estimates, marked `estimated: true`.
 | `memory` | the thread memory block |
 | `recalled` | quoted older messages |
 | `history` | earlier messages sent verbatim |
+| `artifacts` | the "Artifacts in this chat" list |
 | `user_message` | the current question |
 | `tool_calls` | the model's tool requests (name and arguments) |
 | `tool_results` | what the tools returned |
@@ -801,6 +810,17 @@ average latency). Older messages without this data are fine.
  | edited_by_user, updated_at    |
  +-------------------------------+
 
+ +-------------------------------+        +----------------------------------+
+ | artifacts                     |  1  n  | artifact_versions                |
+ |-------------------------------|--------|----------------------------------|
+ | id                PK          |        | artifact_id   PK, FK casc        |
+ | conversation_id   FK casc     |        | version       PK                 |
+ | message_id        FK setnull  |        | content (text)                   |
+ | title, type, language         |        | message_id    FK setnull         |
+ | current_version, size_bytes   |        | created_at                       |
+ | created_at, updated_at        |        +----------------------------------+
+ +-------------------------------+
+
  +-------------------------+
  | app_settings            |
  |-------------------------|
@@ -845,9 +865,10 @@ An assistant message keeps its sources, trace and stopped flag in `messages.meta
   `created_at`. `conversation_memory` has `updated_at`. `documents`, `ingestion_jobs`, `conversations`,
   `provider_credentials`, `mcp_servers` and `custom_models` also have `updated_at`.
 - Enums are stored as strings (`db/models/enums.py`): `SourceType` (`pdf`, `markdown`, `text`, `code`,
-  `github`), `DocumentStatus`, `JobStatus`, `JobStage`, `McpTransport`, `McpStatus`.
+  `github`), `DocumentStatus`, `JobStatus`, `JobStage`, `McpTransport`, `McpStatus`, `ArtifactType` (also a check constraint).
 - Migrations: `0001_initial`, `0002_provider_credentials`, `0003_mcp_servers`,
-  `0004_custom_models`, `0005_custom_model_status`, `0006_mcp_oauth`, `0007_conversation_memory`.
+  `0004_custom_models`, `0005_custom_model_status`, `0006_mcp_oauth`, `0007_conversation_memory`,
+  `0008_artifacts` (`artifacts` and `artifact_versions`, indexed on chat, type, `updated_at` and `lower(title)`).
 
 ---
 
@@ -877,6 +898,10 @@ All routes are under `/api/v1` (`API_PREFIX`). Interactive docs: http://localhos
 | DELETE | `/conversations/{conversation_id}` | | 204 |
 | GET | `/conversations/{conversation_id}/memory` | | `MemoryOut`, 404 if none yet |
 | PUT | `/conversations/{conversation_id}/memory` | `{summary, facts, decisions, open, version?}` | `MemoryOut`, 409 if `version` is stale |
+| GET | `/artifacts` | `?q&type&conversation_id&sort=updated\|created\|title&limit=50&offset` | `{items[], total}`, no content |
+| GET | `/artifacts/{artifact_id}` | `?version` | the artifact with `content` and `versions[]` |
+| PATCH | `/artifacts/{artifact_id}` | `{title}` | the artifact |
+| DELETE | `/artifacts/{artifact_id}` | | 204, all versions |
 | GET | `/settings/background-models` | | `{title: {provider, model}, memory: {provider, model}}` |
 | PUT | `/settings/background-models` | same shape | same, 422 if OpenRouter has no key |
 | GET | `/settings/providers` | | `ProviderCredentialOut[]` |
@@ -917,9 +942,9 @@ React 19, TypeScript, Vite, Tailwind 4, shadcn/ui, React Query, React Router, `m
 ### Layers (`frontend/src/`)
 
 ```
- pages/            ChatPage  DocumentsPage  IngestionPage  SearchPage  SettingsPage  NotFoundPage
+ pages/            ChatPage  ArtifactsPage  ArtifactPage  DocumentsPage  IngestionPage  SearchPage  SettingsPage  NotFoundPage
     |
- features/         chat (+ context, memory)   documents   ingestion   search   settings   mcp
+ features/         chat (+ context, memory)   artifacts (+ library, render)   documents   ingestion   search   settings   mcp
     |
  hooks/            one React Query hook per query or mutation; keys in queryKeys.ts
     |
@@ -941,11 +966,11 @@ progress: documents and jobs every 2 s (jobs drop to 15 s when idle), health eve
  | left nav   |  page (main)                                     | MCP servers     |
  |            |  Chat page:            [model · source][Context] | panel           |
  |  Chat      |  +-------------+------------------+------------+ |                 |
- |  Documents |  | conversation| messages         | Context or | | add, edit,      |
- |  Ingestion |  | list        |                  | code panel | | connect, delete |
- |  Search    |  |             |                  |            | | toggle tools    |
- |  Settings  |  |             | composer         |            | |                 |
- |------------|  +-------------+------------------+------------+ |                 |
+ |  Artifacts |  | conversation| messages         | Context,   | | add, edit,      |
+ |  Documents |  | list        |                  | code or    | | connect, delete |
+ |  Ingestion |  |             |                  | artifact   | | toggle tools    |
+ |  Search    |  |             | composer         | panel      | |                 |
+ |  Settings  |  +-------------+------------------+------------+ |                 |
  | footer:    |                                                  |                 |
  | MCP, theme,|                                                  |                 |
  | health     |                                                  |                 |
@@ -962,7 +987,7 @@ The two right panels depend on the window width (`hooks/usePanel.ts`):
 ```
 
 Docked panels remember whether they were open (`localStorage`). The code panel is the exception: opening
-it closes the other two, and it is never remembered. Its width can be dragged from 360px to
+it closes the other two, and it is never remembered. Artifacts open in the same panel. Its width can be dragged from 360px to
 min(60vw, 900px), always leaving 400px for the chat, and that width is saved.
 
 - `components/layout/AppShell.tsx` holds the left sidebar, the page and a right slot. `App.tsx` puts
@@ -1005,6 +1030,11 @@ messages without a trace are built from `tool_executions`.
   a sheet (`chat/memory/`) with summary, facts, decisions and open items; facts have a chip that scrolls to
   the source message, and everything can be edited. A save over a newer version is a 409; **Reload** keeps
   the draft.
+- **Artifacts**: each one an answer wrote is a card (`artifacts/ArtifactCard.tsx`). The panel
+  (`ArtifactDetail.tsx`) has Preview / Code, a version picker, Copy, Download and Open in new tab (HTML and
+  SVG). `render/` draws HTML and SVG in a sandboxed iframe, mermaid through a lazily loaded `mermaid`,
+  markdown like an answer, and code with highlighting. The library (`artifacts/library/`) has a grid or list
+  (stored as `engram.artifacts.view`) with live thumbnails for small HTML, SVG and diagrams.
 - **Long code blocks** (over 20 lines or 1200 characters) become cards that open the code panel
   (`chat/markdown/`).
 - **MCP sign-in**: `useMcpSignIn` opens the provider's page in a new tab and polls until the status changes.
@@ -1023,7 +1053,7 @@ messages without a trace are built from `tool_executions`.
 - Colors are CSS variables in `src/index.css`: teal primary, with a dark navy base in dark mode. The font
   is Nunito Sans (Geist Mono for code). Dark is the default;
   the choice is stored as `engram.theme` and applied in `index.html` before React loads.
-- Routes (`App.tsx`): `/`, `/chat/:conversationId`, `/documents`, `/ingestion`, `/search`, `/settings`,
+- Routes (`App.tsx`): `/`, `/chat/:conversationId`, `/artifacts`, `/artifacts/:id`, `/documents`, `/ingestion`, `/search`, `/settings`,
   and a 404.
 - Each page is lazy-loaded (its own JS chunk), with `PageSkeleton` shown while it loads.
 - Motion is configured once in `main.tsx` and respects the reduced-motion setting.
@@ -1038,7 +1068,8 @@ messages without a trace are built from `tool_executions`.
 | Area | What protects it |
 |---|---|
 | Untrusted content | retrieved text and MCP output are wrapped in tags, tags inside them are escaped, and the system prompt says never to follow instructions found there |
-| Tools | built-ins are read-only over indexed data; arguments validated; loop capped |
+| Tools | search and analysis tools are read-only; artifact tools write only this chat's artifacts; arguments validated; loop capped |
+| Artifacts | content written by the model is rendered in a sandbox (below) |
 | Secrets at rest | OpenRouter key, MCP headers and OAuth tokens are Fernet-encrypted, key = SHA-256 of `SECRET_KEY` |
 | Secrets on the way out | API returns a masked key and header names only |
 | Uploads | filename sanitized, extension allowlist, `MAX_UPLOAD_MB`, text and chunk caps |
@@ -1068,6 +1099,32 @@ Every request also passes these checks (`main.py`, `api/middleware.py`):
 This stops another website in your browser from writing to your local Engram. It is not a login.
 NUL characters are stripped from text before it reaches the database. With `APP_ENV=prod`, a weak
 `SECRET_KEY` (short or a placeholder) stops startup; elsewhere it logs a warning.
+
+### Artifact content
+
+An artifact is text a model wrote, possibly steered by a document it read, so it is treated as untrusted.
+
+```
+ html      iframe sandbox="allow-scripts" + CSP     scripts run, but in an opaque origin: no app
+                                                    cookies, storage, DOM or API
+ svg       iframe sandbox="" + CSP                  no scripts
+ mermaid   drawn with securityLevel "strict",       no scripts
+           then shown in an iframe sandbox=""
+ markdown  the same renderer as answers             images are not loaded
+ code      highlighted text
+
+ CSP: default-src 'none';
+      script-src 'unsafe-inline' cdn.jsdelivr.net unpkg.com cdnjs.cloudflare.com;
+      style-src 'unsafe-inline' https:;  img-src data: https:;  font-src https: data:
+```
+
+The frame never gets `allow-same-origin`. **Open in new tab** wraps the content in the same sandboxed
+frame, and **Download** saves it as plain text.
+
+Known limits: an HTML artifact can still navigate its own frame to an external URL. The new page stays in
+the sandbox and gets no app data. It can also load images, styles and fonts over `https`, and scripts from
+the three CDNs, so whatever the model wrote into those URLs leaves your machine when it is previewed
+(library thumbnails included).
 
 Read these before exposing Engram to anyone:
 
@@ -1129,6 +1186,7 @@ Backend settings live in `backend/app/core/config.py` and are read from `backend
 | | `CONTEXT_TOKEN_BUDGET` | `6000` |
 | Token budget | `CONTEXT_DEFAULT_TOKENS`, `COMPLETION_RESERVE_TOKENS` | `32768`, `2048` |
 | Agent | `AGENT_MAX_ITERATIONS` | `5` |
+| Artifacts | `ARTIFACT_MAX_BYTES` | `500000` |
 | History | `HISTORY_TAIL_RATIO`, `MEMORY_WINDOW_MESSAGES` | `0.3`, `40` |
 | Thread memory | `MEMORY_PROVIDER`, `MEMORY_MODEL` | `ollama`, `qwen3:1.7b` |
 | | `MEMORY_NUM_CTX`, `MEMORY_REBUILD_EVERY` | `8192`, `5` |
@@ -1208,6 +1266,7 @@ Limits today:
 - Stale detection uses the last stage change. With several workers, a single stage longer than
   `JOB_STALE_AFTER_SECONDS` could be picked up twice.
 - `GET /documents` runs one job query per document.
+- Artifact search reads content without an index, and every version is a full copy.
 - Only `github.com` repositories; no other Git hosts.
 
 Possible next steps: hybrid keyword search, a reranker, auth and multi-tenancy, an MCP URL

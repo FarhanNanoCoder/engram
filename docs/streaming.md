@@ -24,6 +24,7 @@ A comment line `: ping` is sent every 15 s while idle. Response headers include 
 | `thinking` | `{step: int, delta: str}` | reasoning tokens. `step` increases each time a new thinking block starts (one per LLM call that reasons) |
 | `tool_start` | `{id, tool, input, step}` | the model asked for a tool; `id` = tool call id |
 | `tool_end` | `{id, tool, status: "completed"\|"failed", duration_ms, error, summary, retrieved_chunks}` | tool finished |
+| `artifact` | `{artifact_id, version, title, type, language, action: "created"\|"updated"}` | right after the `tool_end` of a `create_artifact` or `update_artifact` that succeeded. The rows are already saved. The content is not sent; read it with `GET /artifacts/{artifact_id}` |
 | `answer` | `{delta: str}` | answer tokens of the current LLM call |
 | `answer_reset` | `{}` | text streamed as answer for the current LLM call was not the answer: the call requested tools, or a `</think>` arrived for an implicit opening tag. That text moves into the latest thinking block (the UI drops it from the answer) |
 | `done` | `{response: ChatResponse}` | final, cleaned answer (citations fixed, `<think>` stripped), sources, tool executions, metadata. The UI replaces streamed text with `response.answer` |
@@ -37,6 +38,8 @@ TraceItem = { type: "thinking", step: int, text: str, duration_ms: int }
 ```
 
 `trace` is the ordered timeline of the turn. It is persisted in the assistant message `meta.trace`; `meta.stopped` marks a stopped turn.
+
+`meta.artifacts` is the list of `artifact` event payloads of the turn, so the cards come back after a reload. For `create_artifact` and `update_artifact`, `input.content` in `tool_start`, the trace and `tool_executions` is cut to 500 characters.
 
 ## Chat titles
 

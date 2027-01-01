@@ -7,6 +7,7 @@ Enter and reading the answer. For the component-by-component reference, see
 Contents: [big picture](#1-the-big-picture) · [words](#2-words-used-here) ·
 [ingestion](#part-a-how-knowledge-gets-in) · [one chat message](#part-b-one-chat-message-end-to-end) ·
 [thread memory](#thread-memory) ·
+[artifacts](#artifacts) ·
 [MCP sign-in](#part-c-signing-in-to-an-mcp-server-oauth) ·
 [worked example](#worked-example-1-search-then-a-follow-up) ·
 [MCP example](#worked-example-2-an-mcp-tool) · [failures](#failure-paths) · [cheat sheet](#cheat-sheet)
@@ -240,6 +241,7 @@ The turn has three phases. Only the first and last touch the database for long e
     |                  |- 8 or, MCP tool: connect, tools/call, close ------------------->|
     |                  |<- result text --------------------------------------------------|
     |<= tool_end ======|                |               |               |                |
+    |<= artifact ======|  (only after create_artifact or update_artifact; rows already saved)
     |                  |- 9 messages + tool result ---->|               |                |
     |<= thinking ======|<- answer, or more tools -------|               |                |
     |<= answer ========|                |               |               |                |
@@ -301,9 +303,10 @@ budget needs it. See [model-providers.md](model-providers.md).
 
 ### Step 3. Conversation (`orchestrator.py`)
 
-An unknown `conversation_id` is a 404. A new chat is created right after step 6, titled with the first 60
-characters of your message, so the `start` event can carry its id and the browser can open its URL.
-If the turn then fails, the empty chat is deleted. `POST /chat` creates it at step 11 instead. The
+An unknown `conversation_id` is a 404. A new chat is created and committed right after step 6, titled with
+the first 60 characters of your message, so the `start` event can carry its id, the browser can open its URL,
+and artifact tools have a chat to save under. If the turn then fails, the empty chat is deleted (its
+artifacts go with it). The
 60 characters are a placeholder: a better title arrives after the first answer (step 14).
 
 ### Step 4. Memory (`agents/memory.py`)
@@ -346,16 +349,17 @@ How the memory gets written is in [Thread memory](#thread-memory).
 
 ```
  +----------------------------------------------------------------------------------------+
- | tools       JSON definitions: 5 built-in + MCP tools (sent beside the messages)        |
+ | tools       JSON definitions: 8 built-in + MCP tools (sent beside the messages)        |
  +----------------------------------------------------------------------------------------+
  | 1. system   SYSTEM_PROMPT  (agents/prompts.py)                                         |
  |             + scope note   only if repository_id or document_id was sent               |
  |             + /no_think    only for Ollama when OLLAMA_THINK=false                     |
  | 2. system   thread memory        only when the chat has one                            |
- | 3. system   recalled messages    only when something older matches the question        |
- | 4. history  pending messages     left the tail, not yet in memory                      |
- | 5. history  tail                 the newest user / assistant messages                  |
- | 6. user     your question                                                              |
+ | 3. system   artifacts in chat    only when the chat has some (see Artifacts)           |
+ | 4. system   recalled messages    only when something older matches the question        |
+ | 5. history  pending messages     left the tail, not yet in memory                      |
+ | 6. history  tail                 the newest user / assistant messages                  |
+ | 7. user     your question                                                              |
  +----------------------------------------------------------------------------------------+
 ```
 
@@ -376,6 +380,9 @@ Abbreviated, for a follow-up question:
          summarize_document(document_id)
          analyze_code(code, question)
          search_conversation(query, limit?)
+         create_artifact(title, type, content, language?)
+         update_artifact(artifact_id, content, title?)
+         get_artifact(artifact_id, version?)
          mcp_calc_add(a, b)                       <- only if such a server is connected
 ```
 
@@ -448,6 +455,7 @@ Calls use `LLM_TEMPERATURE` (0.1), `LLM_TIMEOUT_SECONDS` (180) and `LLM_MAX_RETR
  each tool
    |  before it runs -----------------------------------> tool_start {id, tool, input, step}
    |  after it returns ---------------------------------> tool_end {status, duration_ms, ...}
+   |  it wrote an artifact ------------------------------> artifact {artifact_id, version, ...}
    v
  next LLM call ... then curate and save ----------------> done {response}
 ```
@@ -471,6 +479,7 @@ Some custom OpenRouter models cannot call tools. For them there is no loop.
 ```
 
 The search always runs, even for "hello". There is one search and one LLM call. MCP tools are not used.
+Such a model also cannot create or open artifacts, and the artifact list is left out of its prompt.
 
 ### Step 7, pressing Stop
 
@@ -512,6 +521,9 @@ The model picks a tool from its description and the system prompt. No code route
 | `summarize_document` | "give me an overview of X" (needs `document_id`) | summary, key concepts, decisions | no |
 | `analyze_code` | "explain this snippet" it already has | explanation, dependencies, notes | no |
 | `search_conversation` | an exact detail from earlier in this chat that is not shown | excerpts of up to 10 messages | no |
+| `create_artifact` | a page, image, diagram, document or longer code file you will view or reuse | the new id and version 1 | no |
+| `update_artifact` | a change to an artifact of this chat | the id and new version | no |
+| `get_artifact` | reading an artifact before changing it | its content | no |
 
 `summarize_document` and `analyze_code` make an extra LLM call with the same model (`agents/chains/`). `summarize_document` reads
 the document's chunks in order until `CONTEXT_TOKEN_BUDGET` (6000) is used. `source_type` must be one of
@@ -630,7 +642,7 @@ is built by the backend from retrieval results, so a source is never made up. Tw
  before every LLM call:  trim to budget, count each part that is sent, remember the LARGEST call
  after the loop:         add the answer as "completion"
 
- |system|tool_definitions|memory|recalled|history|user_message|tool_calls|tool_results|completion| free |
+ |system|tool_definitions|memory|recalled|history|artifacts|user_message|tool_calls|tool_results|completion| free |
  |<------------------------------------- used_tokens ------------------------------------------->|
  |<------------------------------------------ context_window ------------------------------------------>|
 ```
@@ -641,6 +653,7 @@ is built by the backend from retrieval results, so a source is never made up. Tw
 | `tool_definitions` | schemas of all offered tools, MCP included |
 | `memory` | the thread memory block |
 | `recalled` | the quoted older messages |
+| `artifacts` | the list of this chat's artifacts |
 | `history` | earlier messages sent verbatim (pending and tail) |
 | `user_message` | this question |
 | `tool_calls` | the model's tool requests |
@@ -658,7 +671,8 @@ breakdown. The usage also records `memory_version` and `recalled_messages`. See 
                     existing chat: read it again and lock the row  (deleted meanwhile -> 404)
  messages           user:      your question
                     assistant: cleaned answer + meta {sources, tool_executions, metadata,
-                                                      trace, stopped}
+                                                      trace, stopped, artifacts}
+ artifacts          message_id = the answer, on each artifact and version this turn wrote
  tool_executions    one row per tool run: name, input, output_summary, status, error, duration_ms
  conversations      updated_at (title if it had none)
                     ------------------------------------- one commit
@@ -870,6 +884,84 @@ recall, not savings: it only gets cheaper than sending everything once a chat is
 
 ---
 
+## Artifacts
+
+An artifact is an output worth keeping apart from the answer: an HTML page, an SVG image, a mermaid
+diagram, a markdown document or a code file. It is saved in Postgres with every version, shown in a side
+panel, and listed in the **Artifacts** library. Code: `agents/tools/artifacts.py`,
+`db/repositories/artifact.py`, `api/routes/artifacts.py`.
+
+### One tool call, from model to screen
+
+```
+ Model              Agent loop / tool             Postgres                  Browser
+   |                       |                          |                        |
+   |- create_artifact ---->|                          |                        |
+   |  {title, type,        |<= tool_start (content cut to 500 chars) =========>|
+   |   content}            | check: not empty, <= ARTIFACT_MAX_BYTES,          |
+   |                       |        not marked as cut off                      |
+   |                       |- artifacts row --------->|                        |
+   |                       |- artifact_versions v1 -->|  commit (own session)  |
+   |                       |<= tool_end ======================================>|
+   |                       |<= artifact {id, version, title, type, action} ===>| card appears
+   |<- "Created ... v1" ---|                          |                        |
+   |- short answer ------->|                          |                        |
+   |                       | save the turn:           |                        |
+   |                       |- messages, then set      |                        |
+   |                       |  message_id ------------>|                        |
+   |                       |                          |<-- GET /artifacts/{id} | card opens
+   |                       |                          |--- content ----------->| the panel
+```
+
+### Changing one
+
+```
+ "make Pro $29"
+      |
+ prompt holds: Artifacts in this chat:
+               - <id> · Pricing Page · html · v1
+      |
+      v
+ get_artifact(id)                    --> the current content (a tool result)
+      |
+ update_artifact(id, full content)   --> lock the row, artifact_versions v2, current_version = 2
+      |
+ artifact event (action "updated")   --> a second card: "HTML · v2 · updated"
+```
+
+- **Versions.** Every update is a full new copy. Old versions are never changed, and the panel and the
+  library can show any of them. There is no diff and no partial edit.
+- **Only this chat.** `update_artifact` and `get_artifact` refuse an id from another chat.
+- **The list.** The prompt names the 20 most recently updated artifacts of the chat, right after the thread
+  memory. It is a system message, so it is never trimmed. The content is not in it.
+- **Message link.** The tool writes the rows while the model is still working, with `message_id` empty. At
+  save time it is set on the artifact and on each version written this turn. A stopped turn that is saved
+  links them too. If a turn fails in an existing chat, the rows stay, without a link.
+- **Traces.** `content` is cut to 500 characters in `tool_start`, the trace and `tool_executions`. The full
+  text is in `artifact_versions`. Inside the turn the model's own call is whole, so it counts under
+  `tool_calls` in the context breakdown. Later turns re-send message text only.
+- **Cut-off content is refused.** If a long `get_artifact` result was shortened to fit the window, it
+  carries `[truncated to fit the context window]`. Content containing that mark is rejected, so a partial
+  page cannot replace a whole one.
+- **Retry.** A retried answer runs the tools again. It may create a second artifact or add a version; what
+  the first attempt wrote stays. The message keeps only the cards of the new attempt. A retry stopped
+  before any text keeps the old answer, and anything it wrote is left unlinked.
+- **Models without tools** (some custom OpenRouter models) cannot create, read or change artifacts.
+
+The context panel counts the list as `artifacts`. The three tool definitions are part of
+`tool_definitions`: all eight built-ins are about 1340 tokens.
+
+### Library and viewer
+
+`/artifacts` searches titles, and from 3 characters the current content too. It filters by type and chat,
+sorts by updated, created or title, and keeps all of that in the URL. `/artifacts/:id` shows any version,
+and can copy, download, rename, delete and **Open in chat**. Deleting an artifact removes all its versions;
+its card in the chat then opens to "Artifact not found". Deleting a chat removes its artifacts.
+
+How the content is sandboxed: [security](architecture.md#16-security).
+
+---
+
 ## Part C: Signing in to an MCP server (OAuth)
 
 Some MCP servers want you to sign in. Engram follows the
@@ -1004,14 +1096,14 @@ Sources 1 to 5 are listed; the answer cites 1 and 2. Context, measured on LLM ca
 
 | Segment | Tokens (approx.) |
 |---|---|
-| system | 318 |
-| tool_definitions | 697 |
+| system | 383 |
+| tool_definitions | 1341 |
 | history | 0 |
 | user_message | 7 |
 | tool_calls | 14 |
 | tool_results (5 blocks) | 506 |
 | completion | 72 |
-| **used_tokens** | **1614** of 32768, about 5% |
+| **used_tokens** | **2323** of 32768, about 7% |
 
 ### Turn 2: "How long is it valid?"
 
@@ -1040,14 +1132,14 @@ The word "it" means nothing on its own. The history is what saves us.
 
 | Segment | Tokens (approx.) | Change from turn 1 |
 |---|---|---|
-| system | 318 | same |
-| tool_definitions | 697 | same |
+| system | 383 | same |
+| tool_definitions | 1341 | same |
 | history | 75 | two earlier messages |
 | user_message | 6 | |
 | tool_calls | 12 | |
 | tool_results | 454 | only this turn's chunks |
 | completion | 18 | |
-| **used_tokens** | **1580** | history "2 of 2 messages" |
+| **used_tokens** | **2289** | history "2 of 2 messages" |
 
 ---
 
@@ -1059,7 +1151,7 @@ Setup: you added a test server named `calc` that has one tool, `add(a, b)`. Its 
 Question: "Use the add tool to compute 17 + 25".
 
 ```
- load_mcp_tools: calc is enabled + connected --> mcp_calc_add joins the 5 built-ins
+ load_mcp_tools: calc is enabled + connected --> mcp_calc_add joins the 8 built-ins
       |
  LLM call 1 --> mcp_calc_add {"a": 17, "b": 25}
       |
@@ -1074,8 +1166,8 @@ What differs from a search turn:
 
 - No embedding and no Qdrant. `retrieval_latency_ms` is 0 and there are no sources or `[n]`.
 - The timeline shows an `mcp_calc_add` step with an "MCP" badge, its input and duration.
-- Context grows a little in `tool_definitions` (about 770 with this tool instead of 697) and
-  `tool_results` is tiny (about 16). `used_tokens` is about 1139.
+- Context grows a little in `tool_definitions` (about 1414 with this tool instead of 1341) and
+  `tool_results` is tiny (about 16). `used_tokens` is about 1848.
 
 ---
 
@@ -1156,6 +1248,7 @@ in each answer's metadata, the step timeline and the logs (`make logs`).
 | Stream events | `agents/events.py`, `think.py` | (none) | as the model writes |
 | Curate answer | `agents/citations.py`, `think.py` | (none) | milliseconds |
 | Context measurement | `agents/context_usage.py` | `OLLAMA_CONTEXT_LENGTH` | milliseconds |
+| Artifact tools | `agents/tools/artifacts.py` | `ARTIFACT_MAX_BYTES` | milliseconds |
 | Save | `agents/orchestrator.py` | (none) | milliseconds |
 
 Almost all of the waiting is the chat model. A first call can be slower while Ollama loads the model
