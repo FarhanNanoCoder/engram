@@ -115,6 +115,7 @@ function receive(entry: Entry, event: StreamEvent) {
     return;
   }
   changed(event.type === 'thinking' || event.type === 'answer');
+  if (event.type === 'artifact') void client.invalidateQueries({ queryKey: queryKeys.artifacts });
   if (event.type === 'done') void finish(entry);
   if (event.type === 'error' && entry.turn.created) setTimeout(() => void forgetIfDeleted(entry), 500);
 }

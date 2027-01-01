@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { ArtifactCard } from '@/features/artifacts/ArtifactCard';
 import type { MessageOut, TraceItem } from '@/types/api';
 import { AnswerMarkdown } from './AnswerMarkdown';
 import { ChatMetaBar } from './ChatMetaBar';
@@ -81,6 +82,9 @@ export function MessageBubble({ message: saved, waiting, conversationId, retryDi
           onCite={cite}
         />
       )}
+      {message.meta?.artifacts?.map((artifact) => (
+        <ArtifactCard key={`${artifact.artifact_id}-${artifact.version}`} artifact={artifact} />
+      ))}
       {stopped && (
         <Badge variant="outline" className="text-warning self-start">
           Stopped

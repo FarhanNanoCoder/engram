@@ -37,7 +37,7 @@ export function ResizeHandle({ width, max, onResize, onReset, onDragging }: Prop
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize code panel"
+      aria-label="Resize panel"
       aria-valuenow={width}
       aria-valuemin={MIN_WIDTH}
       aria-valuemax={max}

@@ -11,5 +11,8 @@ export const queryKeys = {
   providerCredentials: ['provider-credentials'] as const,
   mcpServers: ['mcp-servers'] as const,
   backgroundModels: ['background-models'] as const,
+  artifacts: ['artifacts'] as const,
+  artifactList: (filters: object) => ['artifacts', 'list', filters] as const,
+  artifact: (id: string, version?: number) => ['artifacts', 'detail', id, version ?? 'latest'] as const,
   memory: (conversationId: string) => ['memory', conversationId] as const,
 };

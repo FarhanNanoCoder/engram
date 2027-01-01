@@ -1,3 +1,5 @@
+import type { StreamEvent } from '../types/api';
+
 export function createSseParser(onMessage: (event: string, data: string) => void) {
   let buffer = '';
   let event = '';
@@ -26,4 +28,10 @@ export function createSseParser(onMessage: (event: string, data: string) => void
     buffer = lines.pop() + held;
     lines.forEach(line);
   };
+}
+
+/** An artifact has its own `type`, so its payload is nested to keep the event name. */
+export function toStreamEvent(type: string, data: string): StreamEvent {
+  const payload = JSON.parse(data);
+  return (type === 'artifact' ? { type, artifact: payload } : { ...payload, type }) as StreamEvent;
 }

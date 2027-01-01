@@ -1,6 +1,6 @@
 import type { ChatRequest, StreamEvent } from '../types/api';
 import { apiFetch } from './client';
-import { createSseParser } from './sse';
+import { createSseParser, toStreamEvent } from './sse';
 
 export async function streamChat(payload: ChatRequest, signal: AbortSignal, onEvent: (event: StreamEvent) => void) {
   const response = await apiFetch('/chat/stream', {
@@ -9,7 +9,7 @@ export async function streamChat(payload: ChatRequest, signal: AbortSignal, onEv
     body: JSON.stringify(payload),
     signal,
   });
-  const push = createSseParser((type, data) => onEvent({ ...JSON.parse(data), type } as StreamEvent));
+  const push = createSseParser((type, data) => onEvent(toStreamEvent(type, data)));
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
   for (;;) {

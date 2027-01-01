@@ -1,10 +1,11 @@
-import type { ChatRequest, ChatResponse, MessageOut, StreamEvent, TraceItem } from '../../../types/api';
+import type { ArtifactRef, ChatRequest, ChatResponse, MessageOut, StreamEvent, TraceItem } from '../../../types/api';
 
 export interface Turn {
   request: ChatRequest;
   status: 'streaming' | 'done' | 'stopped' | 'error';
   trace: TraceItem[];
   answer: string;
+  artifacts: ArtifactRef[];
   /** Saved messages that preceded this turn; undefined while the thread was not loaded yet. */
   baseCount?: number;
   conversationId?: string;
@@ -21,6 +22,7 @@ export const newTurn = (request: ChatRequest, baseCount?: number): Turn => ({
   status: 'streaming',
   trace: [],
   answer: '',
+  artifacts: [],
   conversationId: request.conversation_id,
   started: false,
   created: false,
@@ -81,6 +83,8 @@ export function applyEvent(turn: Turn, event: StreamEvent, now: number): Turn {
         ),
       };
     }
+    case 'artifact':
+      return { ...turn, artifacts: [...turn.artifacts, event.artifact], trace: closeThinking(turn.trace, now) };
     case 'answer':
       return { ...turn, answer: turn.answer + event.delta, trace: closeThinking(turn.trace, now) };
     case 'answer_reset': {
@@ -112,7 +116,7 @@ export function applyEvent(turn: Turn, event: StreamEvent, now: number): Turn {
 
 /** The turn's answer as it will be saved; a retry keeps the id of the message it replaces. */
 export function assistantMessage(turn: Turn, created_at = new Date().toISOString()): MessageOut {
-  const { response, trace } = turn;
+  const { response, trace, artifacts } = turn;
   return {
     id: response?.message_id ?? turn.request.retry_message_id ?? 'pending-assistant',
     role: 'assistant',
@@ -123,9 +127,10 @@ export function assistantMessage(turn: Turn, created_at = new Date().toISOString
           tool_executions: response.tool_executions,
           metadata: response.metadata,
           trace,
+          artifacts,
           stopped: response.stopped,
         }
-      : { trace, stopped: turn.status === 'stopped' },
+      : { trace, artifacts, stopped: turn.status === 'stopped' },
     created_at,
   };
 }

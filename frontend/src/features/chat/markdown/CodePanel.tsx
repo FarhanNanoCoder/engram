@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
+import { ArtifactDetail } from '@/features/artifacts/ArtifactDetail';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { DOCKED_QUERY } from '@/hooks/usePanel';
 import { blockSize, blockTitle, fileName, type CodeSnippet } from './codeInfo';
@@ -13,10 +14,10 @@ import { ResizeHandle } from './ResizeHandle';
 import { usePanelWidth } from './usePanelWidth';
 
 export function CodePanel() {
-  const { snippet, close } = useCodePanel();
+  const { snippet, artifact, close } = useCodePanel();
   const docked = useMediaQuery(DOCKED_QUERY);
   const reduced = useReducedMotion();
-  const open = snippet !== null;
+  const open = snippet !== null || artifact !== null;
   const { width, max, measure, resize, reset } = usePanelWidth();
   const [dragging, setDragging] = useState(false);
 
@@ -38,13 +39,19 @@ export function CodePanel() {
     };
   }, [open, docked]);
 
+  const content = artifact ? (
+    <ArtifactDetail key={artifact.id} selection={artifact} onClose={close} />
+  ) : (
+    snippet && <Detail snippet={snippet} onClose={close} />
+  );
+
   if (!docked) {
     return (
       <Sheet open={open} onOpenChange={(next) => !next && close()}>
         <SheetContent showCloseButton={false} className="w-full gap-0 sm:max-w-xl">
-          <SheetTitle className="sr-only">Code</SheetTitle>
-          <SheetDescription className="sr-only">Full code block with copy and download</SheetDescription>
-          {snippet && <Detail snippet={snippet} onClose={close} />}
+          <SheetTitle className="sr-only">{artifact ? 'Artifact' : 'Code'}</SheetTitle>
+          <SheetDescription className="sr-only">Full view with copy and download</SheetDescription>
+          {content}
         </SheetContent>
       </Sheet>
     );
@@ -52,10 +59,10 @@ export function CodePanel() {
 
   return (
     <AnimatePresence initial={false}>
-      {snippet && (
+      {open && (
         <motion.aside
           ref={measure}
-          aria-label="Code"
+          aria-label={artifact ? 'Artifact' : 'Code'}
           className="bg-card relative shrink-0 overflow-hidden border-l"
           initial={{ width: 0, opacity: 0 }}
           animate={{ width, opacity: 1 }}
@@ -64,7 +71,7 @@ export function CodePanel() {
         >
           <ResizeHandle width={width} max={max} onResize={resize} onReset={reset} onDragging={setDragging} />
           <div className="flex h-full flex-col" style={{ width }}>
-            <Detail snippet={snippet} onClose={close} />
+            {content}
           </div>
         </motion.aside>
       )}

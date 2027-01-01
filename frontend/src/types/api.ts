@@ -198,7 +198,36 @@ export type TraceItem =
       summary: string | null;
     };
 
+export type ArtifactType = 'html' | 'svg' | 'mermaid' | 'markdown' | 'code';
+
+/** One version of an artifact, as named by the stream and by a message's meta. */
+export interface ArtifactRef {
+  artifact_id: string;
+  version: number;
+  title: string;
+  type: ArtifactType;
+  language: string | null;
+  action: 'created' | 'updated';
+}
+
+export interface ArtifactDetail {
+  id: string;
+  conversation_id: string;
+  conversation_title: string | null;
+  message_id: string | null;
+  title: string;
+  type: ArtifactType;
+  language: string | null;
+  version: number;
+  size_bytes: number;
+  created_at: string;
+  updated_at: string;
+  content: string;
+  versions: { version: number; created_at: string; message_id: string | null }[];
+}
+
 export type StreamEvent =
+  | { type: 'artifact'; artifact: ArtifactRef }
   | { type: 'start'; conversation_id: string; provider: ProviderId; model: string; created: boolean; retry_message_id?: string | null }
   | { type: 'thinking'; step: number; delta: string }
   | { type: 'tool_start'; id: string; tool: string; input: Record<string, unknown>; step: number }
@@ -227,6 +256,7 @@ export interface ContextBreakdown {
   completion: number;
   memory?: number;
   recalled?: number;
+  artifacts?: number;
 }
 
 export interface ContextUsage {
@@ -280,6 +310,7 @@ export interface AssistantMeta {
   metadata?: ChatMetadata;
   trace?: TraceItem[];
   stopped?: boolean;
+  artifacts?: ArtifactRef[];
 }
 
 export interface MessageOut {

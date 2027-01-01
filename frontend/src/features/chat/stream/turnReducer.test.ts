@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { toStreamEvent } from '../../../api/sse.ts';
 import { traceSummary } from '../trace/traceSummary.ts';
 import type { ChatResponse, StreamEvent } from '../../../types/api';
 import { applyEvent, endTurn, newTurn, replaceRetried, turnMessages } from './turnReducer.ts';
@@ -73,3 +74,11 @@ assert.deepEqual(
 assert.equal(replaceRetried(thread, partial)[1].meta?.stopped, true);
 
 assert.equal(traceSummary(ended.trace), 'Thought for 3s · 1 tool call');
+
+const chart = { artifact_id: 'a1', version: 1, title: 'Chart', type: 'html', language: null, action: 'created' } as const;
+const event = toStreamEvent('artifact', JSON.stringify(chart));
+assert.deepEqual(event, { type: 'artifact', artifact: chart });
+assert.equal(toStreamEvent('answer', '{"delta":"x"}').type, 'answer');
+const withArtifact = run([event, { type: 'answer', delta: 'done' }]);
+assert.deepEqual(turnMessages(withArtifact)[1].meta?.artifacts, [chart]);
+assert.deepEqual(turnMessages(endTurn(withArtifact, 'stopped', 1))[1].meta?.artifacts, [chart]);
