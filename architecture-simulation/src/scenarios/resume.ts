@@ -109,12 +109,12 @@ SELECT * FROM conversation_memory WHERE conversation_id = '${C}';           -- v
       title: 'Prompt: memory, recalled, history, question',
       active: ['api', 'browser'],
       packet: { from: 'api', to: 'browser', label: 'event: start' },
-      explain: 'Stable parts come first: system and tools, then memory (capped at 20% of the budget, 1228; over that, facts from the assistant go first, then the longest, then the oldest), recalled messages, pending messages, the tail and the question. Together 3980 of 6144 tokens.',
+      explain: 'Stable parts come first: system and tools, then memory (capped at 20% of the budget, 1228; over that, facts from the assistant go first, then the longest, then the oldest), recalled messages, pending messages, the tail and the question. Together 4689 of 6144 tokens.',
       payload: [
         { title: 'messages', body: [{ role: 'system', content: `${SYSTEM_PROMPT}\n/no_think` }, { role: 'system', content: MEMORY_BLOCK }, { role: 'system', content: RECALLED_BLOCK }, { role: 'user', content: RECENT[0][2] }, '... m18 to m24 ...', { role: 'user', content: Q }] },
         { title: 'SSE', body: sse('start', { conversation_id: C, provider: 'ollama', model: MODEL, created: false, retry_message_id: null }) },
       ],
-      context: { system: 318, tool_definitions: 697, memory: 420, recalled: 70, history: 2458, user_message: 17 },
+      context: { system: 383, tool_definitions: 1341, memory: 420, recalled: 70, history: 2458, user_message: 17 },
     },
     {
       id: 'llm1',
@@ -153,7 +153,7 @@ SELECT * FROM conversation_memory WHERE conversation_id = '${C}';           -- v
       packet: { from: 'qdrant', to: 'agent', label: '4 chunks' },
       explain: 'With the chunks added (larger than in the small sample docs), the next call would be 6642 tokens. That is 498 over the 6144 budget.',
       payload: [{ title: 'SSE', body: sse('tool_end', { id: 'call_91c2', tool: 'search_documentation', status: 'completed', duration_ms: 385, error: null, summary: '4 chunks from 2 documents', retrieved_chunks: 4 }) }],
-      context: { tool_results: 2650 },
+      context: { tool_results: 1941 },
       chat: [{ k: 'toolEnd', id: 'call_91c2', label: '4 chunks from 2 documents', ms: 385 }],
     },
     {

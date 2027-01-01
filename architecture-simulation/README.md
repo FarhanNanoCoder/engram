@@ -1,7 +1,7 @@
 # Architecture simulation
 
 A scripted, visual replay of [how Engram works](../docs/pipeline.md): new chat, resumed chat, thread memory update, thinking and
-non-thinking models, a misbehaving model, retry, document and GitHub ingestion, and an MCP tool call.
+non-thinking models, a misbehaving model, retry, document and GitHub ingestion, an MCP tool call, and artifacts.
 No model, API or database is needed.
 
 ```

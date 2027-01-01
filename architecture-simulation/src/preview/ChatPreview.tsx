@@ -1,4 +1,4 @@
-import { Brain, Check, LoaderCircle, Search, X } from 'lucide-react';
+import { Brain, Check, CodeXml, LoaderCircle, Search, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useRef } from 'react';
 import type { ChatState, TraceItem } from '../engine/reducer.ts';
@@ -72,7 +72,8 @@ export function ChatPreview({ chat }: { chat: ChatState }) {
         </motion.h3>
         <span className="text-muted-foreground shrink-0 text-[11px]">What you see in Engram</span>
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+      <div className="flex min-h-0 flex-1">
+      <div ref={scroller} className="min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto p-3">
         {!chat.user && !chat.history.length && <p className="text-muted-foreground pt-6 text-center text-sm">Ask anything about your codebase.</p>}
         {chat.history.map((m, i) => (
           <div
@@ -98,6 +99,16 @@ export function ChatPreview({ chat }: { chat: ChatState }) {
             <Inline text={chat.answer} />
           </motion.p>
         )}
+        {chat.cards.map((card) => (
+          <motion.div key={card.title + card.sub} {...appear} className="flex items-center gap-2 rounded-xl border px-3 py-2">
+            <CodeXml className="text-link size-4 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <b className="block truncate text-sm">{card.title}</b>
+              <span className="text-muted-foreground block text-[11px]">{card.sub}</span>
+            </span>
+            <span className="text-link text-[11px] font-bold">Open</span>
+          </motion.div>
+        ))}
         {chat.sources.length > 0 && (
           <motion.ul {...appear} className="flex flex-wrap gap-1">
             {chat.sources.map((s) => (
@@ -108,6 +119,20 @@ export function ChatPreview({ chat }: { chat: ChatState }) {
           </motion.ul>
         )}
         {chat.meta && <p className="text-muted-foreground text-[11px]">{chat.meta}</p>}
+      </div>
+      {chat.panel && (
+        <motion.aside {...appear} aria-label="Artifact panel" className="w-2/5 shrink-0 overflow-y-auto border-l p-2">
+          <p className="truncate text-xs font-bold">
+            {chat.panel.title} · v{chat.panel.version}
+          </p>
+          <p className="text-muted-foreground mb-2 text-[10px]">sandboxed iframe</p>
+          {chat.panel.lines.map((line) => (
+            <p key={line} className="mb-1 rounded-lg border bg-white px-2 py-1.5 text-xs font-bold text-slate-900">
+              {line}
+            </p>
+          ))}
+        </motion.aside>
+      )}
       </div>
     </div>
   );

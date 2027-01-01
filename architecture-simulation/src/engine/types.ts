@@ -10,6 +10,8 @@ export type TableName =
   | 'mcp_servers'
   | 'mcp_oauth_entries'
   | 'conversation_memory'
+  | 'artifacts'
+  | 'artifact_versions'
   | 'qdrant points'
   | 'qdrant messages';
 
@@ -25,6 +27,7 @@ export const SEGMENTS = [
   'memory',
   'recalled',
   'history',
+  'artifacts',
   'user_message',
   'tool_calls',
   'tool_results',
@@ -70,6 +73,8 @@ export type ChatOp =
   | { k: 'meta'; text: string }
   | { k: 'title'; text: string }
   | { k: 'history'; messages: HistoryMessage[] }
+  | { k: 'card'; title: string; sub: string }
+  | { k: 'panel'; title: string; version: number; lines: string[] }
   | { k: 'clearReply' }
   | { k: 'doc'; patch: Partial<DocView> };
 

@@ -8,6 +8,7 @@ const LABEL: Record<Segment, [string, string]> = {
   memory: ['Memory', 'var(--ctx-memory)'],
   recalled: ['Recalled', 'var(--ctx-recalled)'],
   history: ['History', 'var(--ctx-history)'],
+  artifacts: ['Artifacts', 'var(--ctx-artifacts)'],
   user_message: ['User message', 'var(--ctx-user)'],
   tool_calls: ['Tool calls', 'var(--ctx-tool-calls)'],
   tool_results: ['Tool results', 'var(--ctx-tool-results)'],

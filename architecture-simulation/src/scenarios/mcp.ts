@@ -33,7 +33,7 @@ export const mcp: Scenario = {
       packet: { from: 'api', to: 'postgres', label: 'mcp_servers' },
       explain: 'You signed in to this server earlier (OAuth), so its status is connected. Tool names are read from mcp_servers.tools, with no network call. Only enabled and connected servers contribute.',
       payload: [{ title: 'Tool definition', body: { type: 'function', function: { name: TOOL, description: '[MCP: tickets] Search issues', parameters: { type: 'object', properties: { query: { type: 'string' }, state: { type: 'string' } } } } } }],
-      context: { system: 318, tool_definitions: 770, user_message: 8 },
+      context: { system: 383, tool_definitions: 1414, user_message: 8 },
       chat: [{ k: 'user', text: Q }],
     },
     {

@@ -18,7 +18,7 @@ assert.equal(start.tables.messages, undefined);
 const saved = stateAt(byId('new-chat'), stepOf('new-chat', 'persist'));
 assert.equal(saved.tables.messages?.length, 2);
 assert.equal(saved.tables.tool_executions?.length, 1);
-assert.equal(usedTokens(saved.context), 1614);
+assert.equal(usedTokens(saved.context), 2323);
 
 const titled = stateAt(byId('new-chat'), stepOf('new-chat', 'title-db'));
 assert.deepEqual(titled.tables.conversations?.[0].changed, ['title']);
@@ -45,5 +45,10 @@ assert.equal(done.tables['qdrant points']?.length, 3);
 
 const retried = stateAt(byId('retry'), byId('retry').steps.length - 1);
 assert.equal(retried.tables.messages?.length, 6);
+
+const artifacts = stateAt(byId('artifacts'), byId('artifacts').steps.length - 1);
+assert.equal(artifacts.tables.artifacts?.[0].values.current_version, 2);
+assert.deepEqual(artifacts.tables.artifact_versions?.map((r) => r.values.message_id), ['m2…', 'm4…']);
+assert.equal(artifacts.chat.panel?.version, 2);
 
 console.log('reducer: ok');

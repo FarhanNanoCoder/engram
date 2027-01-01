@@ -49,7 +49,7 @@ export const retry: Scenario = {
       packet: { from: 'api', to: 'postgres', label: 'load thread' },
       explain: 'The question before a2 is u2. History is only what came before u2 (same window of 10). u3 and a3 are left alone. The OpenRouter key saved in Settings (encrypted) is used, else OPENROUTER_API_KEY.',
       payload: [{ title: 'SSE', body: sse('start', { conversation_id: C, provider: 'openrouter', model: MODEL, created: false, retry_message_id: 'a2' }) }],
-      context: { system: 315, tool_definitions: 697, history: 12, user_message: 8 },
+      context: { system: 380, tool_definitions: 1341, history: 12, user_message: 8 },
       chat: [{ k: 'clearReply' }, { k: 'status', text: `Retrying with ${MODEL}` }],
     },
     {

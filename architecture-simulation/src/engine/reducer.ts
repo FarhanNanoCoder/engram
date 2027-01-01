@@ -21,6 +21,8 @@ export interface ChatState {
   trace: TraceItem[];
   answer: string;
   sources: SourceChip[];
+  cards: { title: string; sub: string }[];
+  panel?: { title: string; version: number; lines: string[] };
   meta?: string;
   doc?: DocView;
 }
@@ -31,7 +33,7 @@ export interface SimState {
   context: Breakdown;
 }
 
-const emptyChat = (): ChatState => ({ history: [], trace: [], answer: '', sources: [] });
+const emptyChat = (): ChatState => ({ history: [], trace: [], answer: '', sources: [], cards: [] });
 
 function mutate(state: SimState, m: Mutation, live: boolean) {
   const rows = (state.tables[m.table] ??= []);
@@ -107,8 +109,14 @@ function apply(chat: ChatState, op: ChatOp) {
     case 'history':
       chat.history = op.messages;
       break;
+    case 'card':
+      chat.cards.push({ title: op.title, sub: op.sub });
+      break;
+    case 'panel':
+      chat.panel = { title: op.title, version: op.version, lines: op.lines };
+      break;
     case 'clearReply':
-      Object.assign(chat, { trace: [], answer: '', sources: [], meta: undefined, status: undefined });
+      Object.assign(chat, { trace: [], answer: '', sources: [], cards: [], meta: undefined, status: undefined });
       break;
     case 'doc':
       chat.doc = { name: '', status: 'PENDING', ...chat.doc, ...op.patch };

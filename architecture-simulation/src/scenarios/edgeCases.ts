@@ -25,7 +25,7 @@ export const edgeCases: Scenario = {
       active: ['browser', 'api', 'agent'],
       packet: { from: 'browser', to: 'api', label: Q },
       explain: 'Some models (Qwen3-Coder, Hermes, Nemotron) sometimes write the tool call as plain text instead of calling it. The loop allows at most 5 LLM calls with tools.',
-      context: { system: 318, tool_definitions: 697, user_message: 6 },
+      context: { system: 383, tool_definitions: 1341, user_message: 6 },
       chat: [{ k: 'user', text: Q }],
     },
     {
@@ -101,7 +101,7 @@ export const edgeCases: Scenario = {
       packet: { from: 'agent', to: 'llm', label: 'LAST_TOOL_PROMPT' },
       explain: 'Before the 5th call a system message warns the model. It still asks for a tool, and that one runs too.',
       payload: [{ title: 'Added message', body: { role: 'system', content: 'This is your last chance to use tools; answer next.' } }],
-      context: { system: 330, tool_calls: 70, tool_results: 700 },
+      context: { system: 395, tool_calls: 70, tool_results: 700 },
       chat: [
         { k: 'tool', id: 'd5', name: 'search_documentation', input: 'reconciliation job alerts' },
         { k: 'toolEnd', id: 'd5', label: '1 chunks from 1 documents', ms: 310 },
@@ -118,7 +118,7 @@ export const edgeCases: Scenario = {
         { title: 'Added message', body: { role: 'system', content: 'The tool budget is used up. Answer now from the information already gathered, and say what remains unknown.' } },
         { title: 'SSE', body: sse('answer', { delta: ANSWER }) },
       ],
-      context: { system: 351, tool_definitions: 0, completion: 41 },
+      context: { system: 416, tool_definitions: 0, completion: 41 },
       chat: [{ k: 'answer', delta: ANSWER }],
     },
     {
