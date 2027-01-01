@@ -10,6 +10,7 @@ from app.core.exceptions import ValidationError
 from app.core.observability import timer
 from app.retrieval.context import ContextBuilder
 from app.retrieval.service import RetrievalService, SearchFilters
+from app.schemas.chat import ArtifactRef
 from app.schemas.search import SearchResult
 
 
@@ -29,6 +30,9 @@ class ToolContext:
     # every source shown to the model, in citation order
     sources: dict[UUID, SearchResult] = field(default_factory=dict)
 
+    # artifacts written this turn
+    artifacts: list[ArtifactRef] = field(default_factory=list)
+
     @property
     def scope(self) -> dict[str, UUID]:
         ids = {"repository_id": self.repository_id, "document_id": self.document_id}
@@ -47,6 +51,8 @@ class ToolOutcome:
     error: str | None = None
     # short text for the live timeline; the summary is used when unset
     label: str | None = None
+    # set when the call created or updated one
+    artifact: ArtifactRef | None = None
 
 
 @dataclass(frozen=True)

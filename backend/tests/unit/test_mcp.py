@@ -63,7 +63,7 @@ def test_registry_takes_only_enabled_connected_tools():
         server("c", status="error"),
     ]
     registry = build_registry(None, None, None, mcp_tools(servers))
-    added = [d["function"] for d in registry.definitions()][5:]
+    added = [d["function"] for d in registry.definitions()][8:]
     assert [f["name"] for f in added] == ["mcp_a_one"]
     assert added[0]["description"] == "[MCP: a] d"
     assert added[0]["parameters"] == {"type": "object", "properties": {}}

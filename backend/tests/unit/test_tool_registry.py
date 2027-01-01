@@ -34,6 +34,9 @@ def test_definitions_expose_the_built_in_tools(registry):
         "summarize_document",
         "analyze_code",
         "search_conversation",
+        "create_artifact",
+        "update_artifact",
+        "get_artifact",
     ]
 
 

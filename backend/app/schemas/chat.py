@@ -5,6 +5,7 @@ from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, model
 
 from app.core.config import ProviderId
 from app.core.text import strip_nul
+from app.db.models.enums import ArtifactType
 
 
 class ChatRequest(BaseModel):
@@ -79,12 +80,24 @@ class ToolTrace(BaseModel):
 TraceItem = ThinkingTrace | ToolTrace
 
 
+class ArtifactRef(BaseModel):
+    """One create or update in a turn: the SSE `artifact` event and meta["artifacts"]."""
+
+    artifact_id: UUID
+    version: int
+    title: str
+    type: ArtifactType
+    language: str | None = None
+    action: Literal["created", "updated"]
+
+
 class ContextBreakdown(BaseModel):
     system: int = 0
     tool_definitions: int = 0
     memory: int = 0
     recalled: int = 0
     history: int = 0
+    artifacts: int = 0
     user_message: int = 0
     tool_calls: int = 0
     tool_results: int = 0

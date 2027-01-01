@@ -71,6 +71,9 @@ def fake_repositories(monkeypatch) -> list:
         async def create(self, title, user_id):
             return SimpleNamespace(id=uuid4(), title=title)
 
+        async def get(self, conversation_id, lock=False):
+            return SimpleNamespace(id=conversation_id, title=None)
+
         async def touch(self, conversation, title=None):
             pass
 
@@ -152,6 +155,15 @@ async def test_tool_loop_cites_and_persists(monkeypatch):
 async def test_no_session_is_open_during_the_llm_call_and_deletion_is_a_404(monkeypatch):
     saved = fake_repositories(monkeypatch)
     session = FakeSession()
+
+    class Artifacts:
+        def __init__(self, _):
+            pass
+
+        async def list_recent(self, conversation_id, limit):
+            return []
+
+    monkeypatch.setattr(module, "ArtifactRepository", Artifacts)
     rows = {"c": SimpleNamespace(id=uuid4(), title="t")}
 
     class Conversations:

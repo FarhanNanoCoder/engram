@@ -4,6 +4,7 @@ from langchain_core.language_models import BaseChatModel
 
 from app.agents.chains.analysis_chain import AnalysisChain
 from app.agents.chains.summary_chain import SummaryChain
+from app.agents.tools.artifacts import artifact_tools
 from app.agents.tools.code_analysis import code_analysis_tool
 from app.agents.tools.conversation_search import conversation_search_tool
 from app.agents.tools.document_search import document_search_tool
@@ -28,6 +29,7 @@ def build_registry(
             document_summary_tool(SummaryChain(llm, store)),
             code_analysis_tool(AnalysisChain(llm)),
             conversation_search_tool(),
+            *artifact_tools(),
             *mcp_tools,
         ]
     )

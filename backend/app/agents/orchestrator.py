@@ -26,8 +26,9 @@ from app.core.config import ProviderId, settings
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.core.text import strip_nul
-from app.db.models import Conversation
+from app.db.models import Artifact, Conversation
 from app.db.repositories import (
+    ArtifactRepository,
     ConversationRepository,
     MessageRepository,
     ToolExecutionRepository,
@@ -48,6 +49,7 @@ log = get_logger(__name__)
 TITLE_LENGTH = 60
 SNIPPET_LENGTH = 300
 STOPPED_ANSWER = "_(stopped)_"
+LISTED_ARTIFACTS = 20
 
 
 def _system_prompt(request: ChatRequest, provider: ProviderId) -> str:
@@ -65,6 +67,16 @@ def _system_prompt(request: ChatRequest, provider: ProviderId) -> str:
     if provider == "ollama" and not settings.ollama_think:
         parts.append(NO_THINK_SWITCH)
     return "\n".join(parts)
+
+
+def _add_artifact_list(history: History, artifacts: list[Artifact]) -> None:
+    """Stable context, so it sits right after the thread memory."""
+    if not artifacts:
+        return
+    lines = [f"- {a.id} · {a.title} · {a.type} · v{a.current_version}" for a in artifacts]
+    block = "\n".join(["Artifacts in this chat:", *lines])
+    at = 1 if history.memory_version is not None else 0
+    history.messages.insert(at, SystemMessage(block, additional_kwargs={"section": "artifacts"}))
 
 
 def _sources(ctx: ToolContext) -> list[Source]:
@@ -110,6 +122,11 @@ class ChatOrchestrator:
             request = request.model_copy(update={"message": question})
         else:
             history = await self._history(session, request, budget)
+        if not use_tools:
+            # such a model cannot open or change them
+            history.messages = [
+                m for m in history.messages if m.additional_kwargs.get("section") != "artifacts"
+            ]
         messages = [
             SystemMessage(_system_prompt(request, provider)),
             *history.messages,
@@ -150,24 +167,24 @@ class ChatOrchestrator:
                 stopped,
             )
 
-        if turn.live:
-            if request.conversation_id is None:
-                conversation = await self._conversation(session, request, user_id)
-                await session.commit()
-                request = request.model_copy(update={"conversation_id": conversation.id})
-                created = True
-            turn.emit(
-                "start",
-                {
-                    "conversation_id": str(request.conversation_id),
-                    "provider": provider,
-                    "model": model,
-                    "created": created,
-                    "retry_message_id": str(request.retry_message_id)
-                    if request.retry_message_id
-                    else None,
-                },
-            )
+        # up front: tools store artifacts under it while the model runs
+        if request.conversation_id is None:
+            conversation = await self._conversation(session, request, user_id)
+            await session.commit()
+            request = request.model_copy(update={"conversation_id": conversation.id})
+            created = True
+        turn.emit(
+            "start",
+            {
+                "conversation_id": str(request.conversation_id),
+                "provider": provider,
+                "model": model,
+                "created": created,
+                "retry_message_id": str(request.retry_message_id)
+                if request.retry_message_id
+                else None,
+            },
+        )
         try:
             ctx.conversation_id = request.conversation_id
             # no session is open while the model and tools run
@@ -199,9 +216,12 @@ class ChatOrchestrator:
         if await ConversationRepository(session).get(conversation_id) is None:
             raise NotFoundError("Conversation not found")
         rows, memory = await load_history(session, conversation_id)
+        artifacts = await ArtifactRepository(session).list_recent(conversation_id, LISTED_ARTIFACTS)
         # releases the connection, and forgets loaded rows so they are read again afterwards
         await session.close()
-        return await build_history(conversation_id, request.message, rows, memory, budget)
+        history = await build_history(conversation_id, request.message, rows, memory, budget)
+        _add_artifact_list(history, artifacts)
+        return history
 
     async def _retry_history(
         self, session: AsyncSession, request: ChatRequest, budget: int
@@ -220,10 +240,12 @@ class ChatOrchestrator:
         if asked is None:
             raise ValidationError("No user message precedes this answer")
         question = rows[asked].content
+        artifacts = await ArtifactRepository(session).list_recent(conversation_id, LISTED_ARTIFACTS)
         await session.close()
         history = await build_history(
             conversation_id, question, rows[:asked], memory, budget, later=rows[asked:]
         )
+        _add_artifact_list(history, artifacts)
         return question, history
 
     async def _conversation(
@@ -275,6 +297,7 @@ class ChatOrchestrator:
             "metadata": metadata.model_dump(mode="json"),
             "trace": [item.model_dump(mode="json") for item in turn.trace],
             "stopped": stopped,
+            "artifacts": [a.model_dump(mode="json") for a in ctx.artifacts],
         }
         if request.retry_message_id:
             reply = await messages.get(request.retry_message_id)
@@ -285,6 +308,10 @@ class ChatOrchestrator:
         else:
             await messages.add(conversation.id, "user", request.message)
             reply = await messages.add(conversation.id, "assistant", answer, meta=meta)
+        if ctx.artifacts:
+            await ArtifactRepository(session).link_message(
+                reply.id, [(a.artifact_id, a.version) for a in ctx.artifacts]
+            )
         for run in result.tool_runs:
             await ToolExecutionRepository(session).add(
                 conversation.id,

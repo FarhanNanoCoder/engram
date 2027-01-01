@@ -35,6 +35,7 @@ from app.retrieval.context import location_of
 from app.schemas.chat import ToolExecutionInfo
 
 log = get_logger(__name__)
+SHOWN_CONTENT = 500
 
 
 def _inline_results(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -51,6 +52,14 @@ def _clean(text: str) -> str:
     """The reply as an answer; empty when nothing but thinking or tool markup is left."""
     text = strip_tool_markup(strip_nul(strip_think(text)))
     return text if any(c.isalnum() for c in text) else ""
+
+
+def _shown_args(name: str, args: dict) -> dict:
+    """Artifact content is stored as a version; the trace only needs its start."""
+    content = args.get("content")
+    if name.endswith("_artifact") and isinstance(content, str) and len(content) > SHOWN_CONTENT:
+        return {**args, "content": f"{content[:SHOWN_CONTENT]}... [{len(content)} characters]"}
+    return args
 
 
 def _search_key(name: str, args: dict, ctx: ToolContext) -> tuple | None:
@@ -193,7 +202,8 @@ class AgentLoop:
     async def _run_tool(self, call: dict, ctx: ToolContext, turn: TurnRecorder) -> ToolMessage:
         name, args = strip_nul(call["name"]), strip_nul(call["args"])
         outcome, error = None, None
-        turn.tool_start(call["id"], name, args)
+        shown = _shown_args(name, args)
+        turn.tool_start(call["id"], name, shown)
         key = _search_key(name, args, ctx)
         with timer() as elapsed:
             try:
@@ -206,7 +216,7 @@ class AgentLoop:
                 error = outcome.error
             except asyncio.CancelledError:
                 info = ToolExecutionInfo(
-                    tool=name, status="failed", duration_ms=0, input=args, error="Stopped"
+                    tool=name, status="failed", duration_ms=0, input=shown, error="Stopped"
                 )
                 turn.result.tool_runs.append(ToolRun(info, None))
                 raise
@@ -223,7 +233,7 @@ class AgentLoop:
             extra={"tool": name, "status": status, "duration_ms": duration_ms, "error": error},
         )
         info = ToolExecutionInfo(
-            tool=name, status=status, duration_ms=duration_ms, input=args, error=error
+            tool=name, status=status, duration_ms=duration_ms, input=shown, error=error
         )
         summary = strip_nul(outcome.summary) if outcome else None
         turn.result.tool_runs.append(ToolRun(info, summary))
@@ -236,5 +246,8 @@ class AgentLoop:
             label or (summary[:80] if summary else None),
             len(outcome.sources) if outcome else 0,
         )
+        if outcome and outcome.artifact:
+            ctx.artifacts.append(outcome.artifact)
+            turn.emit("artifact", outcome.artifact.model_dump(mode="json"))
         content = outcome.content_for_llm if outcome else f"Error: {error}"
         return ToolMessage(content, tool_call_id=call["id"])

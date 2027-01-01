@@ -153,7 +153,12 @@ def db(monkeypatch):
     async def resolve(provider, model):
         return "ollama", "m"
 
+    class Artifacts(Repository):
+        async def list_recent(self, conversation_id, limit):
+            return []
+
     monkeypatch.setattr(module, "resolve", resolve)
+    monkeypatch.setattr(module, "ArtifactRepository", Artifacts)
     monkeypatch.setattr(module, "ConversationRepository", Repository)
 
     class Memories(Repository):
