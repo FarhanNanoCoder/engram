@@ -1,4 +1,4 @@
-import { Activity, ChevronLeft, FileText, MessageSquare, Search, Settings, Sparkles } from 'lucide-react';
+import { Activity, ChevronLeft, FileText, MessageSquare, Search, Settings, Shapes, Sparkles } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,6 +19,7 @@ import { ThemeToggle } from './ThemeToggle';
 
 const LINKS = [
   { to: '/', label: 'Chat', icon: MessageSquare },
+  { to: '/artifacts', label: 'Artifacts', icon: Shapes },
   { to: '/documents', label: 'Documents', icon: FileText },
   { to: '/ingestion', label: 'Ingestion', icon: Activity },
   { to: '/search', label: 'Search', icon: Search },
@@ -58,7 +59,7 @@ export function AppSidebar() {
           <nav aria-label="Main">
             <SidebarMenu className="gap-1">
               {LINKS.map(({ to, label, icon: Icon }) => {
-                const active = pathname === to || (to === '/' && pathname.startsWith('/chat/'));
+                const active = pathname === to || pathname.startsWith(to === '/' ? '/chat/' : `${to}/`);
                 return (
                   <SidebarMenuItem key={to}>
                     <SidebarMenuButton
