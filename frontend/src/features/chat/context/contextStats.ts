@@ -6,6 +6,7 @@ export const SEGMENTS: { key: keyof ContextBreakdown; label: string; color: stri
   { key: 'history', label: 'History', color: 'var(--ctx-history)' },
   { key: 'memory', label: 'Memory', color: 'var(--ctx-memory)' },
   { key: 'recalled', label: 'Recalled', color: 'var(--ctx-recalled)' },
+  { key: 'artifacts', label: 'Artifacts', color: 'var(--ctx-artifacts)' },
   { key: 'user_message', label: 'User message', color: 'var(--ctx-user)' },
   { key: 'tool_calls', label: 'Tool calls', color: 'var(--ctx-tool-calls)' },
   { key: 'tool_results', label: 'Tool results', color: 'var(--ctx-tool-results)' },

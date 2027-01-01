@@ -91,6 +91,7 @@
   --ctx-history: oklch(0.58 0.18 258);
   --ctx-memory: oklch(0.72 0.18 122);
   --ctx-recalled: oklch(0.56 0.22 325);
+  --ctx-artifacts: oklch(0.85 0.18 98);
   --ctx-user: oklch(0.66 0.21 355);
   --ctx-tool-calls: oklch(0.72 0.13 210);
   --ctx-tool-results: oklch(0.68 0.19 42);
@@ -146,6 +147,7 @@
   --ctx-history: oklch(0.69 0.15 255);
   --ctx-memory: oklch(0.85 0.17 120);
   --ctx-recalled: oklch(0.7 0.19 325);
+  --ctx-artifacts: oklch(0.92 0.17 100);
   --ctx-user: oklch(0.74 0.17 355);
   --ctx-tool-calls: oklch(0.82 0.12 208);
   --ctx-tool-results: oklch(0.74 0.16 45);
