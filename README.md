@@ -256,6 +256,7 @@ Switch back to the `dev` section before you use `make dev` again.
 | Document | Read this when... |
 |---|---|
 | [Architecture](docs/architecture.md) | you want the whole system, part by part. Start here |
+| [ERD](docs/erd.md) | you want every table, column and relationship (Mermaid) |
 | [Pipeline](docs/pipeline.md) | you want to follow a file and a question, step by step |
 | [Streaming chat](docs/streaming.md) | you're working with the live event stream |
 | [Model providers](docs/model-providers.md) | you're configuring Ollama, OpenRouter or embeddings |

@@ -762,6 +762,8 @@ average latency). Older messages without this data are fine.
 
 ## 13. Data model
 
+The full ERD (every table and column, as Mermaid diagrams) is in [erd.md](erd.md). The sketch below is the short version.
+
 ```
  +---------------------------+
  | documents                 |          +--------------------------+
